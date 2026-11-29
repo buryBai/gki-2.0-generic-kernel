@@ -1,0 +1,31 @@
+name: bootstrap-sukisu-ak3
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - name: 解压 overlay
+        run: |
+          if [ ! -f scripts/ci-build.sh ]; then
+            unzip -o gki-sukisu-ak3-overlay.zip -d .
+          fi
+      - name: 编译 + 打包
+        env:
+          KSU_REF: v3.0.0
+          USE_AFDO: "0"
+          JOBS: 4
+          GKI_ROOT: ${{ github.workspace }}/.gki
+        run: bash scripts/ci-build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gki-6.6.158-sukisu-ak3
+          path: dist/*
+          if-no-files-found: error
