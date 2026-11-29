@@ -30,7 +30,6 @@ jobs:
             python3 -c "import zipfile;zipfile.ZipFile('gki-sukisu-ak3-overlay.zip').extractall('.')"
           fi
           ls -la scripts
-          find . -maxdepth 3 -name 'ci-build.sh'
           bash scripts/ci-build.sh
 
       - uses: actions/upload-artifact@v4
