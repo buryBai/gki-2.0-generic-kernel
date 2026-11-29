@@ -1,6 +1,9 @@
 name: bootstrap-sukisu-ak3
 
 on:
+  push:
+    paths:
+      - '.github/workflows/bootstrap-sukisu-ak3.yml'
   workflow_dispatch:
 
 permissions:
@@ -12,11 +15,16 @@ jobs:
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
+
       - name: 解压 overlay
         run: |
-          if [ ! -f scripts/ci-build.sh ]; then
-            unzip -o gki-sukisu-ak3-overlay.zip -d .
-          fi
+          set -eux
+          pwd
+          ls -la
+          test -f gki-sukisu-ak3-overlay.zip
+          python3 -c "import zipfile; zipfile.ZipFile('gki-sukisu-ak3-overlay.zip').extractall('.')"
+          ls -la scripts
+
       - name: 编译 + 打包
         env:
           KSU_REF: v3.0.0
@@ -24,6 +32,7 @@ jobs:
           JOBS: 4
           GKI_ROOT: ${{ github.workspace }}/.gki
         run: bash scripts/ci-build.sh
+
       - uses: actions/upload-artifact@v4
         with:
           name: gki-6.6.158-sukisu-ak3
