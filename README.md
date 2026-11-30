@@ -84,3 +84,6 @@ git am /path/to/patches/*.patch                          # 84 个补丁
 - 部分 OEM-GKI 设备的 stock 内核带厂商私有补丁（例如某些机型的 f2fs hybrid-UFS / IOSTAT 等）。
   本内核不含这些特性；实测不影响启动（vendor 模块经通用补丁 1 正常加载）。
 - 内核源码为 **GPL-2.0**，见 [LICENSE](LICENSE)
+
+- [当前内核状态与构建说明](README-sukisu-ak3.md)
+- [内核改动清单](KERNEL-CHANGES.md)
