@@ -1,4 +1,4 @@
-# v-susfs-bore530-1
+# v-susfs-bore530-2
 name: bootstrap-susfs-bore530-ak3
 
 on:
@@ -17,12 +17,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: 解压 + 编译 + 打包（BORE 5.x 测试版）
+      - name: 解压 + 编译 + 打包（BORE 骨架版）
         env:
           KSU_REF: 5a3ec4145059ed2c4f22c70a16a28a616e104c33
           SUSFS: "1"
           FEATURES: "2"
           FEATURE_BORE: "1"
+          BORE_SKIP_FAIR: "1"
           LOCALVERSION: "-android15-8-susfs-bore530-4k"
           USE_AFDO: "0"
           JOBS: 4
