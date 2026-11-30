@@ -1,0 +1,43 @@
+# v-susfs-newbase-1
+name: bootstrap-susfs-newbase-ak3
+
+on:
+  push:
+    paths:
+      - '.github/workflows/bootstrap-susfs-newbase-ak3.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 解压 + 编译 + 打包（6.6.163 新基线）
+        env:
+          KSU_REF: 5a3ec4145059ed2c4f22c70a16a28a616e104c33
+          SUSFS: "1"
+          FEATURES: "2"
+          FEATURE_BORE: "0"
+          NEW_BASE: "1"
+          ACK_COMMIT: "android15-6.6-lts"
+          LOCALVERSION: "-android15-8-susfs-newbase-4k"
+          USE_AFDO: "0"
+          JOBS: 4
+          GKI_ROOT: ${{ github.workspace }}/.gki
+        run: |
+          set -eux
+          if [ ! -f scripts/ci-build.sh ]; then
+            python3 -c "import zipfile;zipfile.ZipFile('gki-sukisu-ak3-overlay.zip').extractall('.')"
+          fi
+          bash scripts/ci-build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gki-6.6.163-susfs-ak3
+          path: dist/*
+          if-no-files-found: error
