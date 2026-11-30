@@ -1,89 +1,192 @@
-# GKI 2.0 通用内核 — 6.6.158
+# GKI 6.6 内核（SukiSU-Nova + SUSFS + lz4kd + BBR3 + ADIOS + KSM）
 
-面向 GKI 2.0（android15-6.6，内核 6.6）设备的通用内核。
+自编译的 Android GKI 2.0 内核，面向 **Redmi Turbo 4 Pro / POCO F7（onyx，SM8735）**，
+基于 ACK `android15-6.6`（KMI 8 / 4K 页），以 AnyKernel3 单刷 `boot` 的方式提供。
 
-- **基线**：AOSP ACK `android15-6.6` 分支 tip（commit `448c303366032107c46d39006c8127a5ca967a26`）
-- **形态**：单片内核（monolithic）。`arch/arm64/configs/gki_defconfig` 中 81 项 `=m` 改为 `=y`；
-  剩余 19 项 `=m`（18 个 KUNIT/ZRAM 测试 + `ZSMALLOC`）
-- **补丁**：共 **84 个**（`patches/`）
-  - **3 个通用补丁**
-    1. `kernel/module/version.c` — vermagic / 符号 CRC 校验绕过（`same_magic()`、`check_version()` 恒返回 1）
-    2. `arch/arm64/configs/gki_defconfig` — `CONFIG_LOCALVERSION="-android15-8-4k"`，关闭 `LOCALVERSION_AUTO`
-    3. `Makefile` — `SUBLEVEL = 158`
-  - **1 个单片/LTO 配置补丁**：`0083-arm64-gki_defconfig-align-monolithic-image-with-Haru.patch`
-  - **1 个 LTO 符号名补丁**：`0084-lto-keep-plain-symbol-names-for-statics-internalized.patch`
-    — 给被 ThinLTO 内部化改名的 9 处文件级 `static` 加 `__used`，恢复 vmlinux 中的普通符号名
-  - **79 条 stable 回补**：从上游 stable `v6.6.143..v6.6.157` 中挑选的修复
-    （f2fs 16 · clk/qcom 15 · fuse 13 · GIC-v3-ITS 4 · erofs 3 · arm64 3 · selinux 2 · overlayfs 2 · 其余各 1）
-- **版本串**：形如 `6.6.<SUBLEVEL>-android15-8[-<可选后缀>]-4k`（`uname -r`）。`-android15-8`
-  对应 KMI（`BRANCH=android15-6.6` 的 `KMI_GENERATION=8`），`-4k` 是页大小；可选后缀默认为空，
-  即默认版本串为 `6.6.158-android15-8-4k`
-- **状态**：已在 GKI 2.0（android15-6.6）真机开机验证
+- 原始内核仓库：[fulu9178/gki-2.0-generic-kernel](https://github.com/fulu9178/gki-2.0-generic-kernel)
+- 本仓库：在其 84 个补丁的基础上，加入 root、隐藏、ZRAM 压缩、IO/网络/内存增强，并重做 AK3 打包
 
-## 通用补丁 1：vermagic / CRC 绕过做什么
+---
 
-`kernel/module/version.c` 中 `same_magic()` 与 `check_version()` 恒返回 1。GKI 设备的 vendor 模块
-（`/vendor_dlkm`、`/system_dlkm`）在厂商的内核二进制上编译，其 vermagic（形如
-`6.6.<x>-android15-8-g<commit>-ab<salt>-4k`）与本内核不一致；`CONFIG_MODVERSIONS=y` 还会比对符号 CRC。
-不改内核就无法加载它们。该补丁显式放弃这两项校验。
+## 当前版本
 
-## 构建选项
+| 版本 | 基线 | 内容 | 状态 |
+|---|---|---|---|
+| **nobore**（推荐） | 6.6.158 | SUSFS + lz4kd + BBR3 + ADIOS + KSM | ✅ 真机验证可开机 |
+| **newbase**（测试） | 6.6.163（ACK `android15-6.6-lts`） | 同上，补丁集 84 → 4 | 🧪 构建/验证中 |
+| SUSFS 单版 | 6.6.158 | 仅 root + SUSFS + KSM | ✅ 可开机 |
 
-开启：`LTO`、`LTO_CLANG`、`LTO_CLANG_THIN`、`AUTOFDO_CLANG`、`CFI_PERMISSIVE`、`IDLE_PAGE_TRACKING`、
-`TRANSPARENT_HUGEPAGE_ALWAYS`、`TMPFS_POSIX_ACL`、`TMPFS_XATTR`、`RCU_NOCB_CPU_DEFAULT_ALL`、
-`TASKS_TRACE_RCU_READ_MB`、`PCIEASPM_POWER_SUPERSAVE`、`WQ_POWER_EFFICIENT_DEFAULT`。
+版本串：
 
-关闭：`LTO_NONE`、`TRANSPARENT_HUGEPAGE_MADVISE`、`PCIEASPM_DEFAULT`。
-
-## 构建
-
-工具链：系统 clang 19 + lld 19（`/usr/lib/llvm-19/bin` 与 `$GKI_ROOT/tools/lld19/usr/bin` 前置到 `PATH`）；`ARCH=arm64 LLVM=1`。
-
-```bash
-. env.sh
-make O=out ARCH=arm64 LLVM=1 \
-     KCFLAGS=-D__ANDROID_COMMON_KERNEL__ \
-     HOSTCFLAGS="-I$GKI_ROOT/hosttools/root/usr/include" gki_defconfig
-make O=out ARCH=arm64 LLVM=1 \
-     KCFLAGS=-D__ANDROID_COMMON_KERNEL__ \
-     HOSTCFLAGS="-I$GKI_ROOT/hosttools/root/usr/include" \
-     CLANG_AUTOFDO_PROFILE=$GKI_ROOT/common/android/gki/aarch64/afdo/kernel.afdo \
-     -j$(nproc) Image
+```
+6.6.158-android15-8-susfs-nobore-4k
+6.6.163-android15-8-susfs-newbase-4k
 ```
 
-默认版本串取 `gki_defconfig` 的 `CONFIG_LOCALVERSION="-android15-8-4k"`；需要自定义后缀时，可在
-`gki_defconfig` 改 `CONFIG_LOCALVERSION`，或在上面两条 `make` 命令后追加 `LOCALVERSION=<后缀>`
-（例如 `LOCALVERSION=-android15-8-custom-4k`）覆盖。
+---
 
-- AutoFDO profile 必须用**绝对路径**：`O=out` 下编译器 cwd 是 `out/`，相对路径会报
-  `clang: error: no such file or directory`。profile 位于树内
-  `common/android/gki/aarch64/afdo/kernel.afdo`（4.16MB）。
-- LTO+AutoFDO 并行峰值内存约 15GB，默认 `-j$(nproc)`；仅在 OOM 时用 `JOBS=N` 降并行。
+## 功能
 
-完整步骤见 `scripts/README-build.md`；`scripts/build.sh` 封装了 `Image` 编译。
+| 模块 | 内容 |
+|---|---|
+| Root | SukiSU-Nova `builtin-new`（`CONFIG_KSU=y`，非 LKM） |
+| 隐藏 | SUSFS：`SUS_PATH` / `SUS_MOUNT` / `SUS_KSTAT` / `SPOOF_UNAME` / `OPEN_REDIRECT` / `SUS_MAP` / `HIDE_KSU_SUSFS_SYMBOLS` / `SPOOF_CMDLINE` / `PRIORITY_UID_FILTER` |
+| ZRAM | lz4k + lz4kd，默认 `lz4kd`；`ZRAM` / `ZSMALLOC` 已内置 |
+| IO 调度 | ADIOS 默认；保留 BFQ / Kyber / mq-deadline |
+| 网络 | BBR3；WireGuard 自带 `=y` |
+| 内存 | KSM（默认关）、MGLRU、PSI/lmkd、iocost |
+| CPU | 完整抢占 `PREEMPT=y` |
+| 文件系统 | F2FS 压缩 + ATGC（上游自带，挂载参数开启） |
+| 其他 | 单片内核、ThinLTO、AK3 只替换 boot 内核 |
 
-## 打包
+**不包含 BORE**（原因见下）。
 
-```bash
-pack-boot.sh <stock boot.img> <Image> <out.img>
+---
+
+## BORE 为什么没有
+
+BORE 在 6.6.158 上不可用：
+
+- **3.2.9**：14 个 hunk 成功 13 个，能编译；启用后开机死机/重启（与 6.6.158 的 EEVDF 基线不一致）
+- **CachyOS 5.x**：补丁把 `sysctl_sched_min_base_slice`、`reweight_entity` 等定义放在 `fair.c`，跳过 `fair.c` 会链接失败；全量套用则 `nsecs_per_tick` 未定义、`#ifdef` 错位
+
+结论：**BORE 已从所有构建移除**，`bootstrap-susfs-bore*` 系列 workflow 仅作历史记录，不要刷。
+
+---
+
+## 构建（GitHub Actions）
+
+### 需要的文件
+
+仓库根目录放：`gki-sukisu-ak3-overlay.zip`（构建脚本 + AK3 模板 + 文档）。
+
+### 可用 workflow
+
+| 文件 | 用途 | 关键 env |
+|---|---|---|
+| `.github/workflows/bootstrap-susfs-nobore-ak3.yml` | 6.6.158 nobore | `FEATURES=2`、`FEATURE_BORE=0` |
+| `.github/workflows/bootstrap-susfs-newbase-ak3.yml` | 6.6.163 新基线 | `NEW_BASE=1`、`ACK_COMMIT=android15-6.6-lts` |
+| `.github/workflows/bootstrap-susfs-ak3.yml` | 6.6.158 纯 SUSFS | `FEATURES=0` |
+| `.github/workflows/bootstrap-susfs-full-ak3.yml` | 6.6.158 + lz4kd + BBR3 | `FEATURES=1` |
+
+### 主要环境变量
+
+| 变量 | 说明 |
+|---|---|
+| `KSU_REF` | SukiSU-Nova 提交（默认 `5a3ec41`，builtin-new） |
+| `SUSFS` | `1` 启用 SUSFS |
+| `FEATURES` | `0` 无增强 / `1` lz4kd+BBR3 / `2` 再加 ADIOS |
+| `FEATURE_BORE` | `1` 编入 BORE（实验，已废弃）；`0` 不编 |
+| `NEW_BASE` | `1` 走新基线模式（只打 0001/0002/0083/0084） |
+| `ACK_COMMIT` | 新基线用 `android15-6.6-lts` |
+| `LOCALVERSION` | 版本串后缀 |
+| `USE_AFDO` | 默认 `0`（省时间） |
+| `JOBS` | 并行数（runner 建议 4） |
+
+### 产物
+
+Actions → 对应 run → **Artifacts** → 下载 zip → 解压得到：
+
+```
+AK3_GKI_<版本串>_SukiSU-Nova_<commit>_SUSFS_<时间>.zip
 ```
 
-## 从零复现
+---
+
+## 刷入
+
+### 1. 备份 boot（必做）
 
 ```bash
-git clone https://android.googlesource.com/kernel/common common
-cd common
-git checkout 448c303366032107c46d39006c8127a5ca967a26    # 基线 tip
-git am /path/to/patches/*.patch                          # 84 个补丁
+adb shell getprop ro.boot.slot_suffix
+adb shell "su -c 'dd if=/dev/block/by-name/boot_a of=/sdcard/boot_backup.img'"
+adb pull /sdcard/boot_backup.img
 ```
 
-## 说明与边界
+### 2. 刷入
 
-- 不含 KSU/SUSFS —— 纯 GKI，无 root
-- 不含任何编译产物（无 Image / boot.img / .o / .ko）
-- 部分 OEM-GKI 设备的 stock 内核带厂商私有补丁（例如某些机型的 f2fs hybrid-UFS / IOSTAT 等）。
-  本内核不含这些特性；实测不影响启动（vendor 模块经通用补丁 1 正常加载）。
-- 内核源码为 **GPL-2.0**，见 [LICENSE](LICENSE)
+用 Kernel Flasher / SukiSU Manager 的「本地安装」或 Recovery 刷 AK3 zip。
+只替换 boot 内核，保留原厂 ramdisk / dtb / vendor_boot，A/B 自动跟随当前 slot。
 
-- [当前内核状态与构建说明](README-sukisu-ak3.md)
+### 3. 装 Manager
+
+[SukiSU-Nova Manager](https://github.com/SukiSU-Nova/SukiSU-Nova/releases/latest)，状态应显示「工作中」。
+
+---
+
+## 验证
+
+```bash
+adb shell uname -r                                        # 版本串
+adb shell "su -c id"                                      # uid=0(root)
+adb shell "su -c 'cat /sys/block/zram0/comp_algorithm'"   # 含 lz4kd
+adb shell "su -c 'cat /sys/block/sda/queue/scheduler'"    # 含 adios
+adb shell "zcat /proc/config.gz | grep -E 'CONFIG_(KSU|SCHED_BORE|MQ_IOSCHED_ADIOS|KSM|CRYPTO_LZ4KD)'"
+```
+
+---
+
+## 可选调优
+
+```bash
+# KSM（默认关）
+adb shell "su -c 'echo 1 > /sys/kernel/mm/ksm/run'"
+
+# MGLRU（谨慎，先观察）
+adb shell "su -c 'echo 10000 > /sys/kernel/mm/lru_gen/min_ttl_ms'"
+
+# F2FS ATGC
+adb shell "su -c 'mount -o remount,atgc /data'"
+
+# 切回 mq-deadline（ADIOS 不顺时）
+adb shell "su -c 'echo mq-deadline > /sys/block/sda/queue/scheduler'"
+```
+
+KSM 想开机自动启用，可装 KSU 模块（`ksm-autostart-v1.zip`），或往 `/data/adb/service.d/` 放脚本。
+
+---
+
+## 已知问题
+
+1. **BORE 不可用**：见上，已移除
+2. ADIOS 设为默认调度器，大文件写入场景可切回 `mq-deadline`
+3. KSM 默认关闭，长期开有少量 CPU 开销
+4. SUSFS 需要 `ksu_susfs` 模块下发隐藏规则，内核只提供能力
+5. 不要与 Magisk 混用
+6. 仅适配 GKI 6.6 / KMI 8 / 4K 设备
+
+---
+
+## 回滚
+
+```bash
+fastboot flash boot boot_backup.img
+# A/B 不确定槽位就两个都刷
+fastboot flash boot_a boot_backup.img
+fastboot flash boot_b boot_backup.img
+```
+
+---
+
+## 文档
+
 - [内核改动清单](KERNEL-CHANGES.md)
+- [构建与刷入详细说明](README-sukisu-ak3.md)
+
+---
+
+## 致谢
+
+- [fulu9178/gki-2.0-generic-kernel](https://github.com/fulu9178/gki-2.0-generic-kernel)（原始内核与 84 个补丁）
+- [SukiSU-Nova](https://github.com/SukiSU-Nova/SukiSU-Nova)（root）
+- [SUSFS](https://gitlab.com/simonpunk/susfs4ksu)（simonpunk，隐藏）
+- [WildKernels](https://github.com/WildKernels)（AnyKernel3 模板、BBR3 补丁）
+- [SukiSU_patch](https://github.com/SukiSU-Nova/SukiSU_patch)（lz4k / lz4kd）
+- firelzrd（BORE / ADIOS 原作者）
+- OnePlus 内核（ADIOS 参考实现）
+
+---
+
+## 免责声明
+
+自编译内核，刷机有风险，变砖 / 丢数据自负。请先备份 `boot` 和重要数据，并确认机型、KMI、页大小匹配。
