@@ -1,4 +1,4 @@
-# v-susfs-newbase-plus-1
+# v-susfs-newbase-plus-3
 name: bootstrap-susfs-newbase-plus-ak3
 
 on:
@@ -8,36 +8,81 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: newbase-plus-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KSU_REF: 5a3ec4145059ed2c4f22c70a16a28a616e104c33
+  SUSFS: "1"
+  FEATURES: "3"
+  FEATURE_BORE: "0"
+  NEW_BASE: "1"
+  ACK_COMMIT: "android15-6.6-lts"
+  LOCALVERSION: "-android15-8-susfs-newbase-plus-4k"
+  USE_AFDO: "0"
+  JOBS: "4"
+  GKI_ROOT: ${{ github.workspace }}/.gki
 
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
-    steps:
-      - uses: actions/checkout@v4
 
-      - name: 解压 + 编译 + 打包（6.6.163 增强版）
-        env:
-          KSU_REF: 5a3ec4145059ed2c4f22c70a16a28a616e104c33
-          SUSFS: "1"
-          FEATURES: "3"
-          FEATURE_BORE: "0"
-          NEW_BASE: "1"
-          ACK_COMMIT: "android15-6.6-lts"
-          LOCALVERSION: "-android15-8-susfs-newbase-plus-4k"
-          USE_AFDO: "0"
-          JOBS: 4
-          GKI_ROOT: ${{ github.workspace }}/.gki
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: 校验输入
         run: |
-          set -eux
+          set -euo pipefail
+          ls -l gki-sukisu-ak3-overlay.zip
+          test -s gki-sukisu-ak3-overlay.zip
           if [ ! -f scripts/ci-build.sh ]; then
             python3 -c "import zipfile;zipfile.ZipFile('gki-sukisu-ak3-overlay.zip').extractall('.')"
           fi
-          bash scripts/ci-build.sh
+          test -f scripts/ci-build.sh
+          for s in scripts/*.sh; do bash -n "$s"; done
+          echo "输入检查通过"
 
-      - uses: actions/upload-artifact@v4
+      - name: 编译
+        run: bash scripts/ci-build.sh
+
+      - name: 产物校验
+        run: |
+          set -euo pipefail
+          ls -lh dist
+          cd dist
+          sha256sum *.zip | tee SHA256SUMS
+          {
+            echo "## 构建产物"
+            echo ""
+            echo "- 版本：${LOCALVERSION}"
+            echo "- 基线：${ACK_COMMIT}"
+            echo ""
+            echo "| 文件 | 大小（字节） |"
+            echo "|---|---|"
+            for f in *.zip; do
+              size=$(stat -c%s "$f")
+              echo "| $f | $size |"
+            done
+            echo ""
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
         with:
           name: gki-6.6.163-susfs-plus-ak3
-          path: dist/*
+          path: |
+            dist/*.zip
+            dist/*.sha256
+            dist/SHA256SUMS
+          retention-days: 30
           if-no-files-found: error
