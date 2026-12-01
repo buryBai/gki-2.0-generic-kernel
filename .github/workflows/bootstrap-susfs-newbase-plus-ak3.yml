@@ -1,9 +1,5 @@
-# v-susfs-newbase-plus-2
+# v-susfs-newbase-plus-1
 name: bootstrap-susfs-newbase-plus-ak3
-
-# 6.6.163 新基线 + 增强包（FEATURES=3）
-# SUSFS + lz4kd + BBR3 + ADIOS + KSM
-# 额外：ZRAM writeback/multi-comp、CAKE/FQ qdisc、更多 TCP CC、F2FS LZ4HC/ZSTD、EROFS ZSTD
 
 on:
   push:
@@ -12,92 +8,36 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
-
-concurrency:
-  group: newbase-plus-${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  KSU_REF: 5a3ec4145059ed2c4f22c70a16a28a616e104c33
-  SUSFS: "1"
-  FEATURES: "3"
-  FEATURE_BORE: "0"
-  NEW_BASE: "1"
-  ACK_COMMIT: "android15-6.6-lts"
-  LOCALVERSION: "-android15-8-susfs-newbase-plus-4k"
-  USE_AFDO: "0"
-  JOBS: "4"
-  GKI_ROOT: ${{ github.workspace }}/.gki
+  contents: write
 
 jobs:
   build:
-    name: build (6.6.163 + plus)
     runs-on: ubuntu-24.04
     timeout-minutes: 360
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
+      - uses: actions/checkout@v4
 
-      - name: 校验输入
+      - name: 解压 + 编译 + 打包（6.6.163 增强版）
+        env:
+          KSU_REF: 5a3ec4145059ed2c4f22c70a16a28a616e104c33
+          SUSFS: "1"
+          FEATURES: "3"
+          FEATURE_BORE: "0"
+          NEW_BASE: "1"
+          ACK_COMMIT: "android15-6.6-lts"
+          LOCALVERSION: "-android15-8-susfs-newbase-plus-4k"
+          USE_AFDO: "0"
+          JOBS: 4
+          GKI_ROOT: ${{ github.workspace }}/.gki
         run: |
-          set -euo pipefail
-          echo "== 文件 =="
-          ls -l gki-sukisu-ak3-overlay.zip
-          test -s gki-sukisu-ak3-overlay.zip
-
+          set -eux
           if [ ! -f scripts/ci-build.sh ]; then
-            echo "== 解压 overlay =="
-            python3 - <<'PY'
-import zipfile
-zipfile.ZipFile("gki-sukisu-ak3-overlay.zip").extractall(".")
-PY
+            python3 -c "import zipfile;zipfile.ZipFile('gki-sukisu-ak3-overlay.zip').extractall('.')"
           fi
+          bash scripts/ci-build.sh
 
-          test -f scripts/ci-build.sh
-          for s in scripts/*.sh; do bash -n "$s"; done
-          echo "输入检查通过"
-
-      - name: 编译
-        run: bash scripts/ci-build.sh
-
-      - name: 产物校验 + Summary
-        run: |
-          set -euo pipefail
-          echo "== dist =="
-          ls -lh dist
-
-          cd dist
-          sha256sum *.zip | tee SHA256SUMS
-
-          {
-            echo "## 构建产物"
-            echo ""
-            echo "- 版本：\`${LOCALVERSION}\`"
-            echo "- 基线：\`${ACK_COMMIT}\`"
-            echo "- 特性：SUSFS + lz4kd + BBR3 + ADIOS + KSM + plus"
-            echo ""
-            echo "| 文件 | 大小（字节） |"
-            echo "|---|---|"
-            for f in *.zip; do
-              echo "| \`$f\` | $(stat -c%s \"$f\") |"
-            done
-            echo ""
-            echo '```'
-            cat SHA256SUMS
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: 上传产物
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: gki-6.6.163-susfs-plus-ak3
-          path: |
-            dist/*.zip
-            dist/*.sha256
-            dist/SHA256SUMS
-          retention-days: 30
+          path: dist/*
           if-no-files-found: error
