@@ -1,0 +1,43 @@
+name: bootstrap-susfs-newbase-plus-nothp-ak3
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/bootstrap-susfs-newbase-plus-nothp-ak3.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: build
+        env:
+          KSU_REF: 5a3ec4145059ed2c4f22c70a16a28a616e104c33
+          SUSFS: "1"
+          FEATURES: "3"
+          FEATURE_BORE: "0"
+          NEW_BASE: "1"
+          SKIP_THP: "1"
+          ACK_COMMIT: "android15-6.6-lts"
+          LOCALVERSION: "-android15-8-susfs-newbase-plus-nothp-4k"
+          USE_AFDO: "0"
+          JOBS: "4"
+          GKI_ROOT: ${{ github.workspace }}/.gki
+        run: |
+          set -eux
+          if [ ! -f scripts/ci-build.sh ]; then
+            python3 -c "import zipfile;zipfile.ZipFile('gki-sukisu-ak3-overlay.zip').extractall('.')"
+          fi
+          bash scripts/ci-build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gki-6.6.163-susfs-plus-nothp-ak3
+          path: dist/*
+          if-no-files-found: error
