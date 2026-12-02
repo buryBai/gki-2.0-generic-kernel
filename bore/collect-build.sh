@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euxo pipefail
 
-: "${VARIANT:?Set VARIANT to nobore or bore-default-off}"
+: "${VARIANT:?Set VARIANT to nobore, bore-default-off or bore-default-on}"
 : "${ACK_COMMIT:?Set ACK_COMMIT}"
 : "${GKI_ROOT:?Set GKI_ROOT}"
 out=${OUT_DIR:-$GKI_ROOT/out}
@@ -33,6 +33,9 @@ done
 if [[ $VARIANT == bore-default-off ]]; then
     grep -Fxq 'CONFIG_SCHED_BORE=y' evidence/kernel.config
     grep -Fxq 'static int __read_mostly sched_bore;' "$src/kernel/sched/fair.c"
+elif [[ $VARIANT == bore-default-on ]]; then
+    grep -Fxq 'CONFIG_SCHED_BORE=y' evidence/kernel.config
+    grep -Fxq 'static int __read_mostly sched_bore = 1;' "$src/kernel/sched/fair.c"
 elif [[ $VARIANT == nobore ]]; then
     if grep -Fxq 'CONFIG_SCHED_BORE=y' evidence/kernel.config; then
         echo 'CONFIG_SCHED_BORE unexpectedly enabled in nobore build' >&2
@@ -56,7 +59,7 @@ release = Path('evidence/kernel.release').read_bytes().strip()
 assert image[56:60] == b'ARM\x64', 'Invalid arm64 Image header'
 assert release.startswith(b'6.6.163-'), release
 assert b'Linux version ' + release + b' ' in image, 'Kernel release mismatch'
-assert (b'\0sched_bore\0' in image) == (sys.argv[2] == 'bore-default-off'), 'Unexpected BORE sysctl'
+assert (b'\0sched_bore\0' in image) == (sys.argv[2] != 'nobore'), 'Unexpected BORE sysctl'
 start = image.index(b'IKCFG_ST') + len(b'IKCFG_ST')
 end = image.index(b'IKCFG_ED', start)
 embedded = gzip.decompress(image[start:end])

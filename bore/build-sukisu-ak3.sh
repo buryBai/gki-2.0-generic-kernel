@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 # build-sukisu-ak3.sh
-#   GKI 2.0 6.6.158 (android15-6.6 / KMI 8 / 4K) + SukiSU-Nova 内置
+#   GKI 2.0 6.6.163 (android15-6.6 / KMI 8 / 4K) + SukiSU-Nova 内置
 #   -> Image -> AnyKernel3 刷机包（zip）
 #
 # 一键流程：
@@ -528,9 +528,10 @@ fi
 
 [ -f "$REPO_ROOT/ak3/anykernel.sh" ] || die "缺 $REPO_ROOT/ak3/anykernel.sh（把本工具包的 ak3/ 一起复制到仓库根目录）"
 
-log "GKI 6.6.158 + SukiSU-Nova -> AnyKernel3"
+log "GKI 6.6.163 + SukiSU-Nova -> AnyKernel3"
 info "ACK      : $ACK_REPO @ $ACK_COMMIT"
 info "KSU      : $KSU_REF（KPM=$KPM, SUSFS=$SUSFS, FEATURES=$FEATURES）"
+info "BORE     : FEATURE_BORE=${FEATURE_BORE:-0} 默认值=${BORE_DEFAULT:-0}"
 info "LOCALVER : $LOCALVERSION"
 info "源码树   : $KERNEL_SRC"
 info "输出     : $OUT_DIR"
@@ -560,9 +561,20 @@ if [ -n "${COMMON_SOURCE_MANIFEST:-}" ]; then
 fi
 if [ "${FEATURE_BORE:-0}" = 1 ]; then
     bore_patch="$REPO_ROOT/bore/android15-6.6-bore.patch"
-    log "应用 Android 6.6 BORE 补丁（默认关闭）"
+    if [ "${BORE_DEFAULT:-0}" = 1 ]; then
+        log "应用 Android 6.6 BORE 补丁（默认开启）"
+    else
+        log "应用 Android 6.6 BORE 补丁（默认关闭）"
+    fi
     git -C "$KERNEL_SRC" apply --check "$bore_patch"
     git -C "$KERNEL_SRC" apply "$bore_patch"
+    if [ "${BORE_DEFAULT:-0}" = 1 ]; then
+        bore_fair="$KERNEL_SRC/kernel/sched/fair.c"
+        sed -i 's/^static int __read_mostly sched_bore;$/static int __read_mostly sched_bore = 1;/' "$bore_fair"
+        grep -Fxq 'static int __read_mostly sched_bore = 1;' "$bore_fair" \
+            || die "BORE 默认值改写失败：fair.c 里没找到 sched_bore 定义"
+        info "BORE 默认值 = 1（kernel.sched_bore 开机即为 1）"
+    fi
 fi
 
 prepare_make_common
