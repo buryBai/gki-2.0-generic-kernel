@@ -323,7 +323,7 @@ build_config() {
             -e TCP_CONG_HTCP -e TCP_CONG_VEGAS -e TCP_CONG_WESTWOOD \
             -e TCP_CONG_YEAH -e TCP_CONG_ILLINOIS \
             -e F2FS_FS_LZ4HC -e F2FS_FS_ZSTD \
-            -e EROFS_FS_ZIP -e EROFS_FS_ZIP_ZSTD -e ZSTD_DECOMPRESS
+            -e EROFS_FS -e EROFS_FS_ZIP -e EROFS_FS_ZIP_ZSTD -e ZSTD_DECOMPRESS
 
         if [ "${SKIP_THP:-0}" != 1 ]; then
             "$KERNEL_SRC/scripts/config" --file "$cfg" \
@@ -407,11 +407,15 @@ check_config() {
 
     if [ "$FEATURES" -ge 3 ]; then
         local s3
-        for s3 in CONFIG_ZRAM_WRITEBACK CONFIG_NET_SCH_CAKE CONFIG_F2FS_FS_LZ4HC CONFIG_EROFS_FS_ZIP_ZSTD; do
-            if grep -q "^${s3}=y" "$cfg"; then
-                info "OK   ${s3}=y"
+        for s3 in ZRAM_WRITEBACK ZRAM_MULTI_COMP NET_SCH_CAKE NET_SCH_FQ NET_SCH_FQ_CODEL \
+                  TCP_CONG_BIC TCP_CONG_CDG TCP_CONG_DCTCP TCP_CONG_HTCP TCP_CONG_VEGAS \
+                  TCP_CONG_WESTWOOD TCP_CONG_YEAH TCP_CONG_ILLINOIS F2FS_FS_LZ4HC F2FS_FS_ZSTD \
+                  EROFS_FS EROFS_FS_ZIP EROFS_FS_ZIP_ZSTD ZSTD_DECOMPRESS; do
+            if grep -Fxq "CONFIG_${s3}=y" "$cfg"; then
+                info "OK   CONFIG_${s3}=y"
             else
-                warn "缺失 ${s3}=y（增强未生效）"
+                warn "缺失 CONFIG_${s3}=y（增强未生效）"
+                bad=1
             fi
         done
     fi
@@ -543,6 +547,13 @@ apply_patches
 log "集成 SukiSU-Nova（$KSU_REF, SUSFS=$SUSFS, FEATURES=$FEATURES）"
 KERNEL_DIR="$KERNEL_SRC" KSU_REF="$KSU_REF" KPM="$KPM" SUSFS="$SUSFS" FEATURES="$FEATURES" \
     bash "$REPO_ROOT/scripts/integrate-sukisu.sh"
+
+if [ "${FEATURES}" -ge 3 ]; then
+    erofs_patch="$REPO_ROOT/bore/erofs-zstd-6.6.patch"
+    log "应用 EROFS Zstandard 回补"
+    git -C "$KERNEL_SRC" apply --check "$erofs_patch"
+    git -C "$KERNEL_SRC" apply "$erofs_patch"
+fi
 
 if [ -n "${COMMON_SOURCE_MANIFEST:-}" ]; then
     python3 "$REPO_ROOT/bore/source-manifest.py" "$KERNEL_SRC" > "$COMMON_SOURCE_MANIFEST"

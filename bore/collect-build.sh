@@ -13,7 +13,7 @@ mkdir -p evidence
 shopt -s nullglob
 packages=("$dist"/AK3_*.zip)
 [[ ${#packages[@]} == 1 ]] || { echo 'Expected exactly one AK3 zip' >&2; exit 1; }
-package=evidence/AK3_GKI_6.6.163-${VARIANT}.zip
+package=evidence/AK3_GKI_6.6.163-plus-nothp-${VARIANT}.zip
 cp -- "${packages[0]}" "$package"
 cp -- "$image" evidence/Image
 cp -- "$out/.config" evidence/kernel.config
@@ -83,6 +83,9 @@ PY
     sha256sum gki-sukisu-ak3-overlay.zip bore/android15-6.6-bore.patch patches/{0001,0002,0083,0084}*.patch
     printf 'REPO_COMMIT=%s\n' "$(git rev-parse HEAD)"
     sha256sum bore/features.sh bore/build-sukisu-ak3.sh bore/integrate-sukisu.sh bore/collect-build.sh bore/source-manifest.py
+    if [[ $FEATURES == 3 ]]; then
+        sha256sum bore/erofs-zstd-6.6.patch
+    fi
     /usr/lib/llvm-18/bin/clang --version
     /usr/lib/llvm-18/bin/ld.lld --version
     pahole --version
