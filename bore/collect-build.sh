@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -euxo pipefail
 
 : "${VARIANT:?Set VARIANT to nobore or bore-default-off}"
 : "${ACK_COMMIT:?Set ACK_COMMIT}"
@@ -75,10 +75,14 @@ PY
         "$KSU_REF" "$SUSFS_REF" "$LZ4K_RAW" "$BBR3_PATCH_URL" "$ADIOS_PATCH_URL"
     git -C "$src" log --format='Applied ACK commit or patch: %s'
     printf 'FEATURES=%s\nUSE_AFDO=%s\nLOCALVERSION=%s\n' "$FEATURES" "$USE_AFDO" "$LOCALVERSION"
-    grep '^#define LINUX_COMPILER ' "$out/include/generated/compile.h"
+    if ! compiler="$(grep -E '^#define[[:blank:]]+LINUX_COMPILER[[:blank:]]+' "$out/include/generated/compile.h")"; then
+        echo 'compile.h does not contain LINUX_COMPILER' >&2
+        exit 1
+    fi
+    printf '%s\n' "$compiler"
     sha256sum gki-sukisu-ak3-overlay.zip bore/android15-6.6-bore.patch patches/{0001,0002,0083,0084}*.patch
     printf 'REPO_COMMIT=%s\n' "$(git rev-parse HEAD)"
-    sha256sum bore/features.sh bore/build-sukisu-ak3.sh
+    sha256sum bore/features.sh bore/build-sukisu-ak3.sh bore/integrate-sukisu.sh bore/collect-build.sh bore/source-manifest.py
     /usr/lib/llvm-18/bin/clang --version
     /usr/lib/llvm-18/bin/ld.lld --version
     pahole --version
