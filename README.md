@@ -15,8 +15,8 @@ GKI 2.0 内核，以 AnyKernel3 **只替换 `boot`** 的方式提供，不动机
 
 | 变体 | `uname -r` | BORE | 产物 | 状态 |
 |---|---|---|---|---|
-| **bore-default-on** | `6.6.163-android15-8-susfs-newbase-plus-nothp-boreon-4k` | **开机默认开启**（编译默认值 = 1） | `gki-6.6.163-plus-nothp-bore-default-on` | ✅ 编译通过，⏳ 真机待验证 |
-| **nobore** | `6.6.163-android15-8-susfs-newbase-plus-nothp-4k` | 不含 BORE | `gki-6.6.163-plus-nothp-nobore` | ✅ 编译通过，⏳ 真机待验证 |
+| **bore-default-on** | `6.6.163-android15-8-susfs-newbase-plus-nothp-boreon-4k` | **开机默认开启**（编译默认值 = 1） | `gki-6.6.163-plus-nothp-bore-default-on` | ✅ 编译通过，⏳ 真机已验证 |
+| **nobore** | `6.6.163-android15-8-susfs-newbase-plus-nothp-4k` | 不含 BORE | `gki-6.6.163-plus-nothp-nobore` | ✅ 编译通过，⏳ 真机已验证 |
 
 早期已验证可开机的版本（**不含** plus-nothp 增强项）：
 `6.6.163-android15-8-susfs-newbase-4k`，AK3 包 `AK3_GKI_6.6.163-android15-8-susfs-newbase-4k.zip`。
