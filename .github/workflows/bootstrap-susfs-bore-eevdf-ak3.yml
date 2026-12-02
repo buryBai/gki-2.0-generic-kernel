@@ -112,10 +112,11 @@ jobs:
           config_options() {
             LC_ALL=C awk '
               /^(CONFIG_[A-Z0-9_]+=|# CONFIG_[A-Z0-9_]+ is not set$)/ &&
-              !/^(CONFIG_SCHED_BORE=|# CONFIG_SCHED_BORE is not set$)/
+              !/^(CONFIG_SCHED_BORE=|# CONFIG_SCHED_BORE is not set$)/ &&
+              !/^CONFIG_LOCALVERSION=/
             ' "$1" | LC_ALL=C sort
           }
           config_options "$base/kernel.config" > results/nobore.options
           config_options "$bore/kernel.config" > results/bore-default-on.options
           diff -u results/nobore.options results/bore-default-on.options
-          printf 'Final configs match except CONFIG_SCHED_BORE; the boreon build has BORE on from boot.\n' | tee "$GITHUB_STEP_SUMMARY"
+          printf 'Final configs match except CONFIG_SCHED_BORE and CONFIG_LOCALVERSION; the boreon build has BORE on from boot.\n' | tee "$GITHUB_STEP_SUMMARY"
