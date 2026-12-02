@@ -273,3 +273,4 @@ fastboot flash boot_b boot_backup.img
 未验证机型场景，风险自担。
 
 配套调校模块：qq：1132986551
+默认不发github 如需要请自行进QQ群取 也可以自行编译
