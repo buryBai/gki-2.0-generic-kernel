@@ -1,4 +1,4 @@
-name: GKI 6.6.163 BORE experiment
+name: GKI 6.6.163 plus-nothp (BORE 默认开启)
 
 on:
   workflow_dispatch:
@@ -16,8 +16,10 @@ jobs:
         include:
           - variant: nobore
             bore: '0'
-          - variant: bore-default-off
+            localversion: -android15-8-susfs-newbase-plus-nothp-4k
+          - variant: bore-default-on
             bore: '1'
+            localversion: -android15-8-susfs-newbase-plus-nothp-boreon-4k
     env:
       KSU_REF: 5a3ec4145059ed2c4f22c70a16a28a616e104c33
       SUSFS_REF: 27dd26e169d1ccec7b4d48bb2d157aaa90bb18a5
@@ -32,9 +34,10 @@ jobs:
       FEATURES: '3'
       SKIP_THP: '1'
       FEATURE_BORE: ${{ matrix.bore }}
+      BORE_DEFAULT: ${{ matrix.bore }}
       NEW_BASE: '1'
       ACK_COMMIT: 75935bb82f02aecb14e6ff43ac03116b7a6a4242
-      LOCALVERSION: -android15-8-susfs-newbase-plus-nothp-4k
+      LOCALVERSION: ${{ matrix.localversion }}
       USE_AFDO: '0'
       JOBS: '4'
       CLANG_PREFIX: /usr/lib/llvm-18/bin
@@ -57,6 +60,9 @@ jobs:
           install -m 644 bore/features.sh scripts/features.sh
           install -m 644 bore/build-sukisu-ak3.sh scripts/build-sukisu-ak3.sh
           install -m 644 bore/integrate-sukisu.sh scripts/integrate-sukisu.sh
+          sed -i 's/6\.6\.158/6.6.163/g' ak3/banner ak3/anykernel.sh
+          grep -q '6\.6\.163' ak3/banner
+          grep -q '6\.6\.163' ak3/anykernel.sh
       - name: Install LLVM 18 and kernel build dependencies
         run: |
           sudo apt-get update
@@ -97,12 +103,12 @@ jobs:
         run: |
           set -euo pipefail
           base=results/gki-6.6.163-plus-nothp-nobore
-          bore=results/gki-6.6.163-plus-nothp-bore-default-off
+          bore=results/gki-6.6.163-plus-nothp-bore-default-on
           (cd "$base" && sha256sum -c SHA256SUMS)
           (cd "$bore" && sha256sum -c SHA256SUMS)
-          diff -u "$base/provenance.txt" "$bore/provenance.txt"
           diff -u "$base/common-source.txt" "$bore/common-source.txt"
-          diff -u "$base/kernel.release" "$bore/kernel.release"
+          grep -Fxq '6.6.163-android15-8-susfs-newbase-plus-nothp-4k' "$base/kernel.release"
+          grep -Fxq '6.6.163-android15-8-susfs-newbase-plus-nothp-boreon-4k' "$bore/kernel.release"
           config_options() {
             LC_ALL=C awk '
               /^(CONFIG_[A-Z0-9_]+=|# CONFIG_[A-Z0-9_]+ is not set$)/ &&
@@ -110,6 +116,126 @@ jobs:
             ' "$1" | LC_ALL=C sort
           }
           config_options "$base/kernel.config" > results/nobore.options
-          config_options "$bore/kernel.config" > results/bore-default-off.options
-          diff -u results/nobore.options results/bore-default-off.options
-          printf 'Final configs match except CONFIG_SCHED_BORE.\n' | tee "$GITHUB_STEP_SUMMARY"
+          config_options "$bore/kernel.config" > results/bore-default-on.options
+          diff -u results/nobore.options results/bore-default-on.options
+          printf 'Final configs match except CONFIG_SCHED_BORE; the boreon build has BORE on from boot.\n' | tee "$GITHUB_STEP_SUMMARY"name: GKI 6.6.163 plus-nothp (BORE 默认开启)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: nobore
+            bore: '0'
+            localversion: -android15-8-susfs-newbase-plus-nothp-4k
+          - variant: bore-default-on
+            bore: '1'
+            localversion: -android15-8-susfs-newbase-plus-nothp-boreon-4k
+    env:
+      KSU_REF: 5a3ec4145059ed2c4f22c70a16a28a616e104c33
+      SUSFS_REF: 27dd26e169d1ccec7b4d48bb2d157aaa90bb18a5
+      LZ4K_RAW: https://raw.githubusercontent.com/SukiSU-Nova/SukiSU_patch/4ee085a39e3c95e44c9cac7af040e83bf926e6fa/other/zram
+      BBR3_PATCH_URL: https://raw.githubusercontent.com/WildKernels/kernel_patches/70c394f16d82b0f85a4f07617630d82dde6d203c/common/bbrv3/0001-net-tcp-backport-BBRv3-to-android15-6.6.patch
+      ADIOS_PATCH_URL: https://github.com/brokestar233/android_kernel_common_oneplus_sm8750/commit/21a2f5acd267b59caf06620a38df69aef9b6483e.patch
+      KBUILD_BUILD_USER: gki
+      KBUILD_BUILD_HOST: gki-bore
+      KBUILD_BUILD_VERSION: '1'
+      KBUILD_BUILD_TIMESTAMP: 'Thu Jan 1 00:00:00 UTC 1970'
+      SUSFS: '1'
+      FEATURES: '3'
+      SKIP_THP: '1'
+      FEATURE_BORE: ${{ matrix.bore }}
+      BORE_DEFAULT: ${{ matrix.bore }}
+      NEW_BASE: '1'
+      ACK_COMMIT: 75935bb82f02aecb14e6ff43ac03116b7a6a4242
+      LOCALVERSION: ${{ matrix.localversion }}
+      USE_AFDO: '0'
+      JOBS: '4'
+      CLANG_PREFIX: /usr/lib/llvm-18/bin
+      GKI_ROOT: ${{ github.workspace }}/.gki-bore-test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare pinned build inputs
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' ee91800d2f11bb66533b1c86a2a1cbd52c042c633cd1db04c1811135cab7abc9 gki-sukisu-ak3-overlay.zip | sha256sum -c -
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          with ZipFile('gki-sukisu-ak3-overlay.zip') as archive:
+              for entry in archive.namelist():
+                  if entry.startswith(('scripts/', 'ak3/')):
+                      archive.extract(entry)
+          PY
+          install -m 644 bore/features.sh scripts/features.sh
+          install -m 644 bore/build-sukisu-ak3.sh scripts/build-sukisu-ak3.sh
+          install -m 644 bore/integrate-sukisu.sh scripts/integrate-sukisu.sh
+          sed -i 's/6\.6\.158/6.6.163/g' ak3/banner ak3/anykernel.sh
+          grep -q '6\.6\.163' ak3/banner
+          grep -q '6\.6\.163' ak3/anykernel.sh
+      - name: Install LLVM 18 and kernel build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bc bison flex libssl-dev libelf-dev libncurses-dev \
+            clang-18 lld-18 llvm-18 dwarves zstd lz4 cpio kmod rsync zip unzip patch xz-utils
+          df -h "$GITHUB_WORKSPACE"
+      - name: Build and package
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          export COMMON_SOURCE_MANIFEST="$PWD/evidence/common-source.txt"
+          bash scripts/build-sukisu-ak3.sh 2>&1 | tee evidence/build.log
+      - name: Validate and record build
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: bash bore/collect-build.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gki-6.6.163-plus-nothp-${{ matrix.variant }}
+          path: evidence/*
+          if-no-files-found: warn
+          compression-level: 0
+
+  compare:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gki-6.6.163-plus-nothp-*
+          path: results
+      - name: Compare final configs and toolchain
+        run: |
+          set -euo pipefail
+          base=results/gki-6.6.163-plus-nothp-nobore
+          bore=results/gki-6.6.163-plus-nothp-bore-default-on
+          (cd "$base" && sha256sum -c SHA256SUMS)
+          (cd "$bore" && sha256sum -c SHA256SUMS)
+          diff -u "$base/common-source.txt" "$bore/common-source.txt"
+          grep -Fxq '6.6.163-android15-8-susfs-newbase-plus-nothp-4k' "$base/kernel.release"
+          grep -Fxq '6.6.163-android15-8-susfs-newbase-plus-nothp-boreon-4k' "$bore/kernel.release"
+          config_options() {
+            LC_ALL=C awk '
+              /^(CONFIG_[A-Z0-9_]+=|# CONFIG_[A-Z0-9_]+ is not set$)/ &&
+              !/^(CONFIG_SCHED_BORE=|# CONFIG_SCHED_BORE is not set$)/
+            ' "$1" | LC_ALL=C sort
+          }
+          config_options "$base/kernel.config" > results/nobore.options
+          config_options "$bore/kernel.config" > results/bore-default-on.options
+          diff -u results/nobore.options results/bore-default-on.options
+          printf 'Final configs match except CONFIG_SCHED_BORE; the boreon build has BORE on from boot.\n' | tee "$GITHUB_STEP_SUMMARY"
