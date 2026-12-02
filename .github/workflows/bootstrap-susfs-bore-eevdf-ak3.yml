@@ -29,11 +29,12 @@ jobs:
       KBUILD_BUILD_VERSION: '1'
       KBUILD_BUILD_TIMESTAMP: 'Thu Jan 1 00:00:00 UTC 1970'
       SUSFS: '1'
-      FEATURES: '2'
+      FEATURES: '3'
+      SKIP_THP: '1'
       FEATURE_BORE: ${{ matrix.bore }}
       NEW_BASE: '1'
       ACK_COMMIT: 75935bb82f02aecb14e6ff43ac03116b7a6a4242
-      LOCALVERSION: -android15-8-susfs-newbase-4k
+      LOCALVERSION: -android15-8-susfs-newbase-plus-nothp-4k
       USE_AFDO: '0'
       JOBS: '4'
       CLANG_PREFIX: /usr/lib/llvm-18/bin
@@ -76,7 +77,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: gki-6.6.163-${{ matrix.variant }}
+          name: gki-6.6.163-plus-nothp-${{ matrix.variant }}
           path: evidence/*
           if-no-files-found: warn
           compression-level: 0
@@ -90,13 +91,13 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          pattern: gki-6.6.163-*
+          pattern: gki-6.6.163-plus-nothp-*
           path: results
       - name: Compare final configs and toolchain
         run: |
           set -euo pipefail
-          base=results/gki-6.6.163-nobore
-          bore=results/gki-6.6.163-bore-default-off
+          base=results/gki-6.6.163-plus-nothp-nobore
+          bore=results/gki-6.6.163-plus-nothp-bore-default-off
           (cd "$base" && sha256sum -c SHA256SUMS)
           (cd "$bore" && sha256sum -c SHA256SUMS)
           diff -u "$base/provenance.txt" "$bore/provenance.txt"
