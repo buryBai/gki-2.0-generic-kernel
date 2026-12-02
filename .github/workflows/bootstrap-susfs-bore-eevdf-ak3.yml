@@ -27,6 +27,7 @@ jobs:
       KBUILD_BUILD_USER: gki
       KBUILD_BUILD_HOST: gki-bore
       KBUILD_BUILD_VERSION: '1'
+      KBUILD_BUILD_TIMESTAMP: 'Thu Jan 1 00:00:00 UTC 1970'
       SUSFS: '1'
       FEATURES: '2'
       FEATURE_BORE: ${{ matrix.bore }}
