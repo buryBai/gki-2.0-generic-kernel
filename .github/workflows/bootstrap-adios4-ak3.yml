@@ -61,7 +61,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential bison flex libssl-dev libelf-dev liblz4-dev \
             clang-18 lld-18 llvm-18 libzstd-dev zstd xz-utils unzip \
-            patch git curl ca-certificates python3 make cmake rpcgen \
+            patch git curl ca-certificates python3 make cmake rpcbind \
             dwarves cpio
           df -h "$GITHUB_WORKSPACE"
       - name: Build and package
