@@ -1,4 +1,4 @@
-# GKI 6.6.163 内核
+# GKI 6.6.163
 
 基于 AOSP ACK `android15-6.6-lts`（**Linux 6.6.163**，KMI 8，4K 页，单片内核）自编译的
 GKI 2.0 内核，以 AnyKernel3 **只替换 `boot`** 的方式提供，不动机型自带 ramdisk / dtb / vendor_boot。
