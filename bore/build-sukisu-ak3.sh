@@ -41,6 +41,7 @@ KSU_REF="${KSU_REF:-v3.0.0}"
 KPM="${KPM:-0}"
 SUSFS="${SUSFS:-0}"
 FEATURES="${FEATURES:-0}"
+FEATURE_ADIOS4="${FEATURE_ADIOS4:-0}"
 JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
 LOCALVERSION="${LOCALVERSION:--android15-8-ksu-4k}"
 USE_AFDO="${USE_AFDO:-1}"
@@ -90,6 +91,10 @@ case "$FEATURES" in
     2) FEATURES=2 ;;
     1|true|TRUE|yes|y) FEATURES=1 ;;
     *) FEATURES=0 ;;
+esac
+case "$FEATURE_ADIOS4" in
+    1|true|TRUE|yes|y) FEATURE_ADIOS4=1 ;;
+    *) FEATURE_ADIOS4=0 ;;
 esac
 case "$USE_AFDO" in 1|true|TRUE|yes|y) USE_AFDO=1 ;; *) USE_AFDO=0 ;; esac
 
@@ -305,8 +310,14 @@ build_config() {
     fi
 
     if [ "$FEATURES" -ge 2 ]; then
-        "$KERNEL_SRC/scripts/config" --file "$cfg" \
-            -e MQ_IOSCHED_ADIOS -e MQ_IOSCHED_DEFAULT_ADIOS
+        if [ "${FEATURE_ADIOS4:-0}" = 1 ]; then
+            # ADIOS4：编译内置但不设默认调度器（运行时 echo adios > .../scheduler 切换）
+            "$KERNEL_SRC/scripts/config" --file "$cfg" \
+                -e MQ_IOSCHED_ADIOS -d MQ_IOSCHED_DEFAULT_ADIOS
+        else
+            "$KERNEL_SRC/scripts/config" --file "$cfg" \
+                -e MQ_IOSCHED_ADIOS -e MQ_IOSCHED_DEFAULT_ADIOS
+        fi
         if [ "${FEATURE_BORE:-0}" = 1 ]; then
             "$KERNEL_SRC/scripts/config" --file "$cfg" -e SCHED_BORE
         else
@@ -494,6 +505,14 @@ verify_image() {
         fi
     fi
 
+    if [ "${FEATURE_ADIOS4:-0}" = 1 ]; then
+        if strings -a "$img" | grep -q 'ADIOS 4.0.0-rc1'; then
+            info "ADIOS4：Image 内含 ADIOS 4.0.0-rc1"
+        else
+            die "Image 缺少 ADIOS4 版本串"
+        fi
+    fi
+
     if [ -f "$OUT_DIR/vmlinux" ] && command -v nm >/dev/null 2>&1; then
         local n
         n="$(nm "$OUT_DIR/vmlinux" 2>/dev/null | grep -c ' ksu_' || true)"
@@ -530,7 +549,7 @@ fi
 
 log "GKI 6.6.163 + SukiSU-Nova -> AnyKernel3"
 info "ACK      : $ACK_REPO @ $ACK_COMMIT"
-info "KSU      : $KSU_REF（KPM=$KPM, SUSFS=$SUSFS, FEATURES=$FEATURES）"
+info "KSU      : $KSU_REF（KPM=$KPM, SUSFS=$SUSFS, FEATURES=$FEATURES, ADIOS4=${FEATURE_ADIOS4:-0}）"
 info "BORE     : FEATURE_BORE=${FEATURE_BORE:-0} 默认值=${BORE_DEFAULT:-0}"
 info "LOCALVER : $LOCALVERSION"
 info "源码树   : $KERNEL_SRC"

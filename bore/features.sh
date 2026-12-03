@@ -14,6 +14,7 @@ FEATURES="${FEATURES:-1}"
 LZ4K_RAW="${LZ4K_RAW:-https://raw.githubusercontent.com/SukiSU-Nova/SukiSU_patch/main/other/zram}"
 BBR3_PATCH_URL="${BBR3_PATCH_URL:-https://raw.githubusercontent.com/WildKernels/kernel_patches/main/common/bbrv3/0001-net-tcp-backport-BBRv3-to-android15-6.6.patch}"
 ADIOS_PATCH_URL="${ADIOS_PATCH_URL:-https://github.com/brokestar233/android_kernel_common_oneplus_sm8750/commit/21a2f5acd267b59caf06620a38df69aef9b6483e.patch}"
+ADIOS4_PATCH="${ADIOS4_PATCH:-$(dirname "${BASH_SOURCE[0]}")/adios4-6.6.patch}"
 
 log() { printf '[features] %s\n' "$*"; }
 die() { printf '[features][ERROR] %s\n' "$*" >&2; exit 1; }
@@ -66,14 +67,19 @@ fi
 # 3. ADIOS / 4. BORE（FEATURES=2）
 # ---------------------------------------------------------------------------
 if [ "${FEATURES}" -ge 2 ] 2>/dev/null; then
-    if [ "${FEATURE_ADIOS:-1}" = 1 ]; then
-        log "添加 ADIOS 调度器"
-        curl -fsSL "$ADIOS_PATCH_URL" -o "$TMP/adios.patch" || die "下载 ADIOS 补丁失败"
-        # ADIOS 提交里对 kernel/module/main.c 的改动会和 lz4kd 补丁冲突，这里剔除该文件
-        awk '/^diff --git /{skip=($0 ~ /kernel\/module\/main\.c/)} !skip' \
-            "$TMP/adios.patch" > "$TMP/adios-filtered.patch"
-        apply_patch "$TMP/adios-filtered.patch" "ADIOS"
-    fi
+    if [ "${FEATURE_ADIOS4:-0}" = 1 ]; then
+	# ADIOS4（firelzrd/adios v4.0.0-rc1）6.6 下移植版：与 OnePlus ADIOS3
+	# 共用 CONFIG_MQ_IOSCHED_ADIOS 但源码不同，二者只能选其一
+	log "应用 ADIOS4 6.6 移植补丁（替代 OnePlus ADIOS3）"
+	apply_patch "$ADIOS4_PATCH" "ADIOS4"
+elif [ "${FEATURE_ADIOS:-1}" = 1 ]; then
+	log "添加 ADIOS 调度器"
+	curl -fsSL "$ADIOS_PATCH_URL" -o "$TMP/adios.patch" || die "下载 ADIOS 补丁失败"
+	# ADIOS 提交里对 kernel/module/main.c 的改动会和 lz4kd 补丁冲突，这里剔除该文件
+	awk '/^diff --git /{skip=($0 ~ /kernel\/module\/main\.c/)} !skip' \
+	    "$TMP/adios.patch" > "$TMP/adios-filtered.patch"
+	apply_patch "$TMP/adios-filtered.patch" "ADIOS"
+fi
 
 fi
 

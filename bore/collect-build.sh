@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euxo pipefail
 
-: "${VARIANT:?Set VARIANT to nobore, bore-default-off or bore-default-on}"
+: "${VARIANT:?Set VARIANT to nobore, bore-default-off, bore-default-on or adios4}"
 : "${ACK_COMMIT:?Set ACK_COMMIT}"
 : "${GKI_ROOT:?Set GKI_ROOT}"
 out=${OUT_DIR:-$GKI_ROOT/out}
@@ -13,7 +13,11 @@ mkdir -p evidence
 shopt -s nullglob
 packages=("$dist"/AK3_*.zip)
 [[ ${#packages[@]} == 1 ]] || { echo 'Expected exactly one AK3 zip' >&2; exit 1; }
-package=evidence/AK3_GKI_6.6.163-plus-nothp-${VARIANT}.zip
+if [[ $VARIANT == adios4 ]]; then
+    package=evidence/AK3_GKI_6.6.163-adios4.zip
+else
+    package=evidence/AK3_GKI_6.6.163-plus-nothp-${VARIANT}.zip
+fi
 cp -- "${packages[0]}" "$package"
 cp -- "$image" evidence/Image
 cp -- "$out/.config" evidence/kernel.config
@@ -41,6 +45,14 @@ elif [[ $VARIANT == nobore ]]; then
         echo 'CONFIG_SCHED_BORE unexpectedly enabled in nobore build' >&2
         exit 1
     fi
+elif [[ $VARIANT == adios4 ]]; then
+    grep -Fxq 'CONFIG_MQ_IOSCHED_ADIOS=y' evidence/kernel.config
+    grep -Eq '^# CONFIG_MQ_IOSCHED_DEFAULT_ADIOS is not set' evidence/kernel.config
+    if grep -Fxq 'CONFIG_SCHED_BORE=y' evidence/kernel.config; then
+        echo 'CONFIG_SCHED_BORE unexpectedly enabled in adios4 build' >&2
+        exit 1
+    fi
+    strings -a "$image" | grep -q 'ADIOS 4.0.0-rc1' || { echo 'ADIOS4 version string missing' >&2; exit 1; }
 else
     exit 2
 fi
@@ -59,7 +71,8 @@ release = Path('evidence/kernel.release').read_bytes().strip()
 assert image[56:60] == b'ARM\x64', 'Invalid arm64 Image header'
 assert release.startswith(b'6.6.163-'), release
 assert b'Linux version ' + release + b' ' in image, 'Kernel release mismatch'
-assert (b'\0sched_bore\0' in image) == (sys.argv[2] != 'nobore'), 'Unexpected BORE sysctl'
+bore_expected = sys.argv[2] in ('bore-default-off', 'bore-default-on')
+assert (b'\0sched_bore\0' in image) == bore_expected, 'Unexpected BORE sysctl'
 start = image.index(b'IKCFG_ST') + len(b'IKCFG_ST')
 end = image.index(b'IKCFG_ED', start)
 embedded = gzip.decompress(image[start:end])
@@ -77,7 +90,7 @@ PY
     printf 'KSU_REF=%s\nSUSFS_REF=%s\nLZ4K_RAW=%s\nBBR3_PATCH_URL=%s\nADIOS_PATCH_URL=%s\n' \
         "$KSU_REF" "$SUSFS_REF" "$LZ4K_RAW" "$BBR3_PATCH_URL" "$ADIOS_PATCH_URL"
     git -C "$src" log --format='Applied ACK commit or patch: %s'
-    printf 'FEATURES=%s\nUSE_AFDO=%s\nLOCALVERSION=%s\n' "$FEATURES" "$USE_AFDO" "$LOCALVERSION"
+    printf 'FEATURES=%s\nFEATURE_ADIOS4=%s\nUSE_AFDO=%s\nLOCALVERSION=%s\n' "$FEATURES" "${FEATURE_ADIOS4:-0}" "$USE_AFDO" "$LOCALVERSION"
     if ! compiler="$(grep -E '^#define[[:blank:]]+LINUX_COMPILER[[:blank:]]+' "$out/include/generated/compile.h")"; then
         echo 'compile.h does not contain LINUX_COMPILER' >&2
         exit 1
@@ -88,6 +101,9 @@ PY
     sha256sum bore/features.sh bore/build-sukisu-ak3.sh bore/integrate-sukisu.sh bore/collect-build.sh bore/source-manifest.py
     if [[ $FEATURES == 3 ]]; then
         sha256sum bore/erofs-zstd-6.6.patch
+    fi
+    if [[ ${FEATURE_ADIOS4:-0} == 1 ]]; then
+        sha256sum bore/adios4-6.6.patch
     fi
     /usr/lib/llvm-18/bin/clang --version
     /usr/lib/llvm-18/bin/ld.lld --version
