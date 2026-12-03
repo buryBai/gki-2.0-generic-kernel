@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+set -euxo pipefail
+
+[[ ${VARIANT:-} == bore411-adios4 ]]
+: "${ACK_COMMIT:?Set ACK_COMMIT}"
+: "${GKI_ROOT:?Set GKI_ROOT}"
+out=${OUT_DIR:-$GKI_ROOT/out}
+src=${KERNEL_SRC:-$GKI_ROOT/common}
+dist=${DIST_DIR:-dist}
+image=$out/arch/arm64/boot/Image
+mkdir -p evidence
+
+shopt -s nullglob
+packages=("$dist"/AK3_*.zip)
+[[ ${#packages[@]} == 1 ]] || { echo 'Expected exactly one AK3 zip' >&2; exit 1; }
+package=evidence/AK3_GKI_6.6.163-bore411-adios4.zip
+cp -- "${packages[0]}" "$package"
+cp -- "$image" evidence/Image
+cp -- "$out/.config" evidence/kernel.config
+cp -- "$out/include/config/kernel.release" evidence/kernel.release
+readelf -h "$out/vmlinux" > evidence/vmlinux-header.txt
+grep -Eq 'Machine:[[:space:]]+AArch64' evidence/vmlinux-header.txt
+xz -T2 -3 -c "$out/vmlinux" > evidence/vmlinux.xz
+symvers_files=()
+for symvers in Module.symvers vmlinux.symvers; do
+    if [[ -s "$out/$symvers" ]]; then
+        cp -- "$out/$symvers" "evidence/$symvers"
+        symvers_files+=("$symvers")
+    fi
+done
+
+[[ $(<"$src/.gki-base-commit") == "$ACK_COMMIT" ]]
+grep -Fxq 'CONFIG_SCHED_BORE=y' evidence/kernel.config
+grep -Fxq '# CONFIG_MQ_IOSCHED_DEFAULT_ADIOS is not set' evidence/kernel.config
+grep -Eq '^bool __read_mostly sched_bore[[:blank:]]+= 1;$' "$src/kernel/sched/fair.c"
+grep -Fxq '#define ADIOS_VERSION "4.0.0-rc1"' "$src/block/adios.c"
+for config in ARM64 ARM64_4K_PAGES NET_SCH_CAKE EROFS_FS_ZIP_ZSTD ZRAM_WRITEBACK ANDROID_KABI_RESERVE KSU KSU_SUSFS MQ_IOSCHED_ADIOS CRYPTO_LZ4KD TCP_CONG_BBR3 KSM; do
+    grep -Fx "CONFIG_$config=y" evidence/kernel.config
+done
+python3 - "$package" <<'PY'
+import gzip
+import re
+import sys
+from pathlib import Path
+from zipfile import ZipFile
+
+image = Path('evidence/Image').read_bytes()
+release = Path('evidence/kernel.release').read_bytes().strip()
+assert image[56:60] == b'ARM\x64', 'Invalid arm64 Image header'
+assert release == b'6.6.163-android15-8-bore411-adios4-4k', release
+assert b'Linux version ' + release + b' ' in image, 'Kernel release mismatch'
+for marker in (b'sched_bore', b'sched_burst_penalty_scale', b'sched_burst_cache_lifetime', b'4.0.0-rc1'):
+    assert marker + b'\0' in image, f'Missing Image marker: {marker!r}'
+start = image.index(b'IKCFG_ST') + len(b'IKCFG_ST')
+end = image.index(b'IKCFG_ED', start)
+embedded = gzip.decompress(image[start:end])
+config = Path('evidence/kernel.config').read_bytes()
+option = re.compile(rb'^(?:CONFIG_[A-Z0-9_]+=.*|# CONFIG_[A-Z0-9_]+ is not set)$', re.M)
+assert set(option.findall(embedded)) == set(option.findall(config)), 'Embedded config differs from build config'
+with ZipFile(sys.argv[1]) as package:
+    assert package.testzip() is None, 'Corrupted AK3 package'
+    assert package.read('Image') == image, 'AK3 Image differs from build output'
+    for name in ('anykernel.sh', 'tools/magiskboot', 'META-INF/com/google/android/update-binary'):
+        assert package.getinfo(name).external_attr >> 16 & 0o111, f'{name} lacks executable permissions'
+PY
+{
+    printf 'ACK_COMMIT=%s\n' "$ACK_COMMIT"
+    printf 'KSU_REF=%s\nSUSFS_REF=%s\nLZ4K_RAW=%s\nBBR3_PATCH_URL=%s\nADIOS_PATCH_URL=%s\n' \
+        "$KSU_REF" "$SUSFS_REF" "$LZ4K_RAW" "$BBR3_PATCH_URL" "$ADIOS_PATCH_URL"
+    git -C "$src" log --format='Applied ACK commit or patch: %s'
+    printf 'FEATURES=%s\nFEATURE_ADIOS4=%s\nUSE_AFDO=%s\nLOCALVERSION=%s\n' "$FEATURES" "${FEATURE_ADIOS4:-0}" "$USE_AFDO" "$LOCALVERSION"
+    if ! compiler="$(grep -E '^#define[[:blank:]]+LINUX_COMPILER[[:blank:]]+' "$out/include/generated/compile.h")"; then
+        echo 'compile.h does not contain LINUX_COMPILER' >&2
+        exit 1
+    fi
+    printf '%s\n' "$compiler"
+    sha256sum gki-sukisu-ak3-overlay.zip bore/bore-4.1.1-ack-6.6.patch patches/{0001,0002,0083,0084}*.patch
+    printf 'REPO_COMMIT=%s\n' "$(git rev-parse HEAD)"
+    sha256sum bore/features-adios4-ack.sh bore/build-bore411-adios4.sh bore/integrate-sukisu.sh bore/collect-bore411-adios4.sh bore/source-manifest.py
+    if [[ $FEATURES == 3 ]]; then
+        sha256sum bore/erofs-zstd-6.6.patch
+    fi
+    if [[ ${FEATURE_ADIOS4:-0} == 1 ]]; then
+        sha256sum bore/adios4-ack-6.6.patch
+    fi
+    /usr/lib/llvm-18/bin/clang --version
+    /usr/lib/llvm-18/bin/ld.lld --version
+    pahole --version
+} > evidence/provenance.txt
+(
+    cd evidence
+    sha256sum "${package##*/}" Image vmlinux.xz vmlinux-header.txt kernel.config kernel.release build.log provenance.txt common-source.txt "${symvers_files[@]}" > SHA256SUMS
+    sha256sum -c SHA256SUMS
+)
+if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+    printf '### %s\n\n' "$VARIANT" >> "$GITHUB_STEP_SUMMARY"
+    printf '```\n' >> "$GITHUB_STEP_SUMMARY"
+    cat evidence/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+    printf '```\n' >> "$GITHUB_STEP_SUMMARY"
+fi
