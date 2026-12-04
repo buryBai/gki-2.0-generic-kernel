@@ -1,0 +1,42 @@
+name: ACK 6.12 port test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [baseline, schedulers]
+    env:
+      VARIANT: ${{ matrix.variant }}
+      JOBS: '4'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-19 lld-19 llvm-19 build-essential bison flex bc cpio \
+            libssl-dev libelf-dev libdw-dev dwarves zlib1g-dev zstd git python3
+      - name: Build and check ARM64 Image
+        run: |
+          set -o pipefail
+          bash 612/bore/build-612-test.sh "$VARIANT" "$RUNNER_TEMP/ack612" 2>&1 | tee "$RUNNER_TEMP/ack612.log"
+      - name: Collect build evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ack612-${{ matrix.variant }}-compile-test
+          path: |
+            ${{ runner.temp }}/ack612.log
+            ${{ runner.temp }}/ack612/evidence/
+          if-no-files-found: warn
