@@ -1,0 +1,313 @@
+diff --git a/drivers/phy/qualcomm/phy-qcom-qmp-ufs.c b/drivers/phy/qualcomm/phy-qcom-qmp-ufs.c
+--- a/drivers/phy/qualcomm/phy-qcom-qmp-ufs.c
++++ b/drivers/phy/qualcomm/phy-qcom-qmp-ufs.c
+@@ -1523,6 +1523,180 @@
+ 	.regs			= ufsphy_v6_regs_layout,
+ };
+ 
++/*
++ * Niobe calibration offsets are relative to the full PHY MMIO window.
++ * Values and ordering from the downstream Qualcomm Niobe driver.
++ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
++ */
++static const struct qmp_phy_init_tbl niobe_g5[] = {
++	QMP_PHY_INIT_CFG(0x0404, 0x01), /* UFS_PHY_POWER_DOWN_CONTROL */
++	QMP_PHY_INIT_CFG(0x0110, 0xd9), /* QSERDES_COM_SYSCLK_EN_SEL */
++	QMP_PHY_INIT_CFG(0x0174, 0x16), /* QSERDES_COM_CMN_CONFIG_1 */
++	QMP_PHY_INIT_CFG(0x003c, 0x11), /* QSERDES_COM_HSCLK_SEL_1 */
++	QMP_PHY_INIT_CFG(0x009c, 0x00), /* QSERDES_COM_HSCLK_HS_SWITCH_SEL_1 */
++	QMP_PHY_INIT_CFG(0x0120, 0x01), /* QSERDES_COM_LOCK_CMP_EN */
++	QMP_PHY_INIT_CFG(0x00f4, 0x1f), /* QSERDES_COM_PLL_IVCO */
++	QMP_PHY_INIT_CFG(0x00f8, 0x1f), /* QSERDES_COM_PLL_IVCO_MODE1 */
++	QMP_PHY_INIT_CFG(0x00fc, 0x0a), /* QSERDES_COM_CMN_IETRIM */
++	QMP_PHY_INIT_CFG(0x0100, 0x17), /* QSERDES_COM_CMN_IPTRIM */
++	QMP_PHY_INIT_CFG(0x0140, 0x04), /* QSERDES_COM_VCO_TUNE_MAP */
++	QMP_PHY_INIT_CFG(0x0148, 0x00), /* QSERDES_COM_VCO_TUNE_INITVAL2 */
++	QMP_PHY_INIT_CFG(0x0088, 0x41), /* QSERDES_COM_DEC_START_MODE0 */
++	QMP_PHY_INIT_CFG(0x0070, 0x06), /* QSERDES_COM_CP_CTRL_MODE0 */
++	QMP_PHY_INIT_CFG(0x0074, 0x18), /* QSERDES_COM_PLL_RCTRL_MODE0 */
++	QMP_PHY_INIT_CFG(0x0078, 0x14), /* QSERDES_COM_PLL_CCTRL_MODE0 */
++	QMP_PHY_INIT_CFG(0x0080, 0x7f), /* QSERDES_COM_LOCK_CMP1_MODE0 */
++	QMP_PHY_INIT_CFG(0x0084, 0x06), /* QSERDES_COM_LOCK_CMP2_MODE0 */
++	QMP_PHY_INIT_CFG(0x0028, 0x4c), /* QSERDES_COM_DEC_START_MODE1 */
++	QMP_PHY_INIT_CFG(0x0010, 0x06), /* QSERDES_COM_CP_CTRL_MODE1 */
++	QMP_PHY_INIT_CFG(0x0014, 0x18), /* QSERDES_COM_PLL_RCTRL_MODE1 */
++	QMP_PHY_INIT_CFG(0x0018, 0x14), /* QSERDES_COM_PLL_CCTRL_MODE1 */
++	QMP_PHY_INIT_CFG(0x0020, 0x99), /* QSERDES_COM_LOCK_CMP1_MODE1 */
++	QMP_PHY_INIT_CFG(0x0024, 0x07), /* QSERDES_COM_LOCK_CMP2_MODE1 */
++	QMP_PHY_INIT_CFG(0x107c, 0x01), /* QSERDES_TX0_LANE_MODE_1 */
++	QMP_PHY_INIT_CFG(0x1030, 0x07), /* QSERDES_TX0_RES_CODE_LANE_OFFSET_TX */
++	QMP_PHY_INIT_CFG(0x1034, 0x0e), /* QSERDES_TX0_RES_CODE_LANE_OFFSET_RX */
++	QMP_PHY_INIT_CFG(0x12d4, 0x0c), /* QSERDES_RX0_UCDR_FO_GAIN_RATE2 */
++	QMP_PHY_INIT_CFG(0x12dc, 0x0c), /* QSERDES_RX0_UCDR_FO_GAIN_RATE4 */
++	QMP_PHY_INIT_CFG(0x12f0, 0x04), /* QSERDES_RX0_UCDR_SO_GAIN_RATE4 */
++	QMP_PHY_INIT_CFG(0x13bc, 0x14), /* QSERDES_RX0_RX_EQ_OFFSET_ADAPTOR_CNTRL1 */
++	QMP_PHY_INIT_CFG(0x12f4, 0x07), /* QSERDES_RX0_UCDR_PI_CONTROLS */
++	QMP_PHY_INIT_CFG(0x13c4, 0x0e), /* QSERDES_RX0_RX_OFFSET_ADAPTOR_CNTRL3 */
++	QMP_PHY_INIT_CFG(0x1254, 0x02), /* QSERDES_RX0_UCDR_FASTLOCK_COUNT_HIGH_RATE4 */
++	QMP_PHY_INIT_CFG(0x1210, 0x1c), /* QSERDES_RX0_UCDR_FASTLOCK_FO_GAIN_RATE4 */
++	QMP_PHY_INIT_CFG(0x1224, 0x06), /* QSERDES_RX0_UCDR_FASTLOCK_SO_GAIN_RATE4 */
++	QMP_PHY_INIT_CFG(0x1378, 0x8e), /* QSERDES_RX0_VGA_CAL_MAN_VAL */
++	QMP_PHY_INIT_CFG(0x13ac, 0x0f), /* QSERDES_RX0_RX_EQU_ADAPTOR_CNTRL4 */
++	QMP_PHY_INIT_CFG(0x1408, 0xce), /* QSERDES_RX0_RX_MODE_RATE_0_1_B0 */
++	QMP_PHY_INIT_CFG(0x140c, 0xce), /* QSERDES_RX0_RX_MODE_RATE_0_1_B1 */
++	QMP_PHY_INIT_CFG(0x1410, 0x18), /* QSERDES_RX0_RX_MODE_RATE_0_1_B2 */
++	QMP_PHY_INIT_CFG(0x1414, 0x1a), /* QSERDES_RX0_RX_MODE_RATE_0_1_B3 */
++	QMP_PHY_INIT_CFG(0x1418, 0x0f), /* QSERDES_RX0_RX_MODE_RATE_0_1_B4 */
++	QMP_PHY_INIT_CFG(0x1420, 0x60), /* QSERDES_RX0_RX_MODE_RATE_0_1_B6 */
++	QMP_PHY_INIT_CFG(0x1438, 0x9e), /* QSERDES_RX0_RX_MODE_RATE2_B3 */
++	QMP_PHY_INIT_CFG(0x1444, 0x60), /* QSERDES_RX0_RX_MODE_RATE2_B6 */
++	QMP_PHY_INIT_CFG(0x145c, 0x9e), /* QSERDES_RX0_RX_MODE_RATE3_B3 */
++	QMP_PHY_INIT_CFG(0x1460, 0x0e), /* QSERDES_RX0_RX_MODE_RATE3_B4 */
++	QMP_PHY_INIT_CFG(0x1464, 0x36), /* QSERDES_RX0_RX_MODE_RATE3_B5 */
++	QMP_PHY_INIT_CFG(0x1470, 0x02), /* QSERDES_RX0_RX_MODE_RATE3_B8 */
++	QMP_PHY_INIT_CFG(0x1474, 0x1b), /* QSERDES_RX0_RX_MODE_RATE4_B0 */
++	QMP_PHY_INIT_CFG(0x1478, 0x1b), /* QSERDES_RX0_RX_MODE_RATE4_B1 */
++	QMP_PHY_INIT_CFG(0x147c, 0x20), /* QSERDES_RX0_RX_MODE_RATE4_B2 */
++	QMP_PHY_INIT_CFG(0x1480, 0xb9), /* QSERDES_RX0_RX_MODE_RATE4_B3 */
++	QMP_PHY_INIT_CFG(0x1484, 0x5d), /* QSERDES_RX0_RX_MODE_RATE4_B4 */
++	QMP_PHY_INIT_CFG(0x1228, 0x1f), /* QSERDES_RX0_UCDR_SO_SATURATION */
++	QMP_PHY_INIT_CFG(0x1258, 0x94), /* QSERDES_RX0_UCDR_PI_CTRL1 */
++	QMP_PHY_INIT_CFG(0x12c4, 0xfa), /* QSERDES_RX0_RX_TERM_BW_CTRL0 */
++	QMP_PHY_INIT_CFG(0x14f8, 0x30), /* QSERDES_RX0_DLL0_FTUNE_CTRL */
++	QMP_PHY_INIT_CFG(0x187c, 0x01), /* QSERDES_TX1_LANE_MODE_1 */
++	QMP_PHY_INIT_CFG(0x1830, 0x07), /* QSERDES_TX1_RES_CODE_LANE_OFFSET_TX */
++	QMP_PHY_INIT_CFG(0x1834, 0x0e), /* QSERDES_TX1_RES_CODE_LANE_OFFSET_RX */
++	QMP_PHY_INIT_CFG(0x1ad4, 0x0c), /* QSERDES_RX1_UCDR_FO_GAIN_RATE2 */
++	QMP_PHY_INIT_CFG(0x1adc, 0x0c), /* QSERDES_RX1_UCDR_FO_GAIN_RATE4 */
++	QMP_PHY_INIT_CFG(0x1af0, 0x04), /* QSERDES_RX1_UCDR_SO_GAIN_RATE4 */
++	QMP_PHY_INIT_CFG(0x1bbc, 0x14), /* QSERDES_RX1_RX_EQ_OFFSET_ADAPTOR_CNTRL1 */
++	QMP_PHY_INIT_CFG(0x1af4, 0x07), /* QSERDES_RX1_UCDR_PI_CONTROLS */
++	QMP_PHY_INIT_CFG(0x1bc4, 0x0e), /* QSERDES_RX1_RX_OFFSET_ADAPTOR_CNTRL3 */
++	QMP_PHY_INIT_CFG(0x1a54, 0x02), /* QSERDES_RX1_UCDR_FASTLOCK_COUNT_HIGH_RATE4 */
++	QMP_PHY_INIT_CFG(0x1a10, 0x1c), /* QSERDES_RX1_UCDR_FASTLOCK_FO_GAIN_RATE4 */
++	QMP_PHY_INIT_CFG(0x1a24, 0x06), /* QSERDES_RX1_UCDR_FASTLOCK_SO_GAIN_RATE4 */
++	QMP_PHY_INIT_CFG(0x1b78, 0x8e), /* QSERDES_RX1_VGA_CAL_MAN_VAL */
++	QMP_PHY_INIT_CFG(0x1bac, 0x0f), /* QSERDES_RX1_RX_EQU_ADAPTOR_CNTRL4 */
++	QMP_PHY_INIT_CFG(0x1c08, 0xce), /* QSERDES_RX1_RX_MODE_RATE_0_1_B0 */
++	QMP_PHY_INIT_CFG(0x1c0c, 0xce), /* QSERDES_RX1_RX_MODE_RATE_0_1_B1 */
++	QMP_PHY_INIT_CFG(0x1c10, 0x18), /* QSERDES_RX1_RX_MODE_RATE_0_1_B2 */
++	QMP_PHY_INIT_CFG(0x1c14, 0x1a), /* QSERDES_RX1_RX_MODE_RATE_0_1_B3 */
++	QMP_PHY_INIT_CFG(0x1c18, 0x0f), /* QSERDES_RX1_RX_MODE_RATE_0_1_B4 */
++	QMP_PHY_INIT_CFG(0x1c20, 0x60), /* QSERDES_RX1_RX_MODE_RATE_0_1_B6 */
++	QMP_PHY_INIT_CFG(0x1c38, 0x9e), /* QSERDES_RX1_RX_MODE_RATE2_B3 */
++	QMP_PHY_INIT_CFG(0x1c44, 0x60), /* QSERDES_RX1_RX_MODE_RATE2_B6 */
++	QMP_PHY_INIT_CFG(0x1c5c, 0x9e), /* QSERDES_RX1_RX_MODE_RATE3_B3 */
++	QMP_PHY_INIT_CFG(0x1c60, 0x0e), /* QSERDES_RX1_RX_MODE_RATE3_B4 */
++	QMP_PHY_INIT_CFG(0x1c64, 0x36), /* QSERDES_RX1_RX_MODE_RATE3_B5 */
++	QMP_PHY_INIT_CFG(0x1c70, 0x02), /* QSERDES_RX1_RX_MODE_RATE3_B8 */
++	QMP_PHY_INIT_CFG(0x1c74, 0x1b), /* QSERDES_RX1_RX_MODE_RATE4_B0 */
++	QMP_PHY_INIT_CFG(0x1c78, 0x1b), /* QSERDES_RX1_RX_MODE_RATE4_B1 */
++	QMP_PHY_INIT_CFG(0x1c7c, 0x20), /* QSERDES_RX1_RX_MODE_RATE4_B2 */
++	QMP_PHY_INIT_CFG(0x1c80, 0xb9), /* QSERDES_RX1_RX_MODE_RATE4_B3 */
++	QMP_PHY_INIT_CFG(0x1c84, 0x5d), /* QSERDES_RX1_RX_MODE_RATE4_B4 */
++	QMP_PHY_INIT_CFG(0x1a28, 0x1f), /* QSERDES_RX1_UCDR_SO_SATURATION */
++	QMP_PHY_INIT_CFG(0x1a58, 0x94), /* QSERDES_RX1_UCDR_PI_CTRL1 */
++	QMP_PHY_INIT_CFG(0x1ac4, 0xfa), /* QSERDES_RX1_RX_TERM_BW_CTRL0 */
++	QMP_PHY_INIT_CFG(0x1cf8, 0x30), /* QSERDES_RX1_DLL0_FTUNE_CTRL */
++	QMP_PHY_INIT_CFG(0x05fc, 0x00), /* UFS_PHY_MULTI_LANE_CTRL1 */
++	QMP_PHY_INIT_CFG(0x05f4, 0x43), /* UFS_PHY_TX_MID_TERM_CTRL1 */
++	QMP_PHY_INIT_CFG(0x0420, 0xc0), /* UFS_PHY_PCS_CTRL1 */
++	QMP_PHY_INIT_CFG(0x042c, 0x33), /* UFS_PHY_PLL_CNTL */
++	QMP_PHY_INIT_CFG(0x0474, 0x05), /* UFS_PHY_TX_HSGEAR_CAPABILITY */
++	QMP_PHY_INIT_CFG(0x04bc, 0x05), /* UFS_PHY_RX_HSGEAR_CAPABILITY */
++	QMP_PHY_INIT_CFG(0x0430, 0x0f), /* UFS_PHY_TX_LARGE_AMP_DRV_LVL */
++	QMP_PHY_INIT_CFG(0x058c, 0x67), /* UFS_PHY_RX_SIGDET_CTRL2 */
++	QMP_PHY_INIT_CFG(0x052c, 0x4d), /* UFS_PHY_RX_HS_G5_SYNC_LENGTH_CAPABILITY */
++	QMP_PHY_INIT_CFG(0x0620, 0x9e), /* UFS_PHY_RX_HSG5_SYNC_WAIT_TIME */
++	QMP_PHY_INIT_CFG(0x0640, 0x0e), /* UFS_PHY_TX_POST_EMP_LVL_S4 */
++	QMP_PHY_INIT_CFG(0x0644, 0x12), /* UFS_PHY_TX_POST_EMP_LVL_S5 */
++	QMP_PHY_INIT_CFG(0x0648, 0x15), /* UFS_PHY_TX_POST_EMP_LVL_S6 */
++	QMP_PHY_INIT_CFG(0x064c, 0x19), /* UFS_PHY_TX_POST_EMP_LVL_S7 */
++};
++
++static const struct qmp_phy_init_tbl niobe_g4[] = {
++	QMP_PHY_INIT_CFG(0x0474, 0x04), /* UFS_PHY_TX_HSGEAR_CAPABILITY */
++	QMP_PHY_INIT_CFG(0x04bc, 0x04), /* UFS_PHY_RX_HSGEAR_CAPABILITY */
++};
++
++static const struct qmp_phy_init_tbl niobe_lane2[] = {
++	QMP_PHY_INIT_CFG(0x05fc, 0x02), /* UFS_PHY_MULTI_LANE_CTRL1 */
++};
++
++static const struct qmp_phy_init_tbl niobe_rate_b[] = {
++	QMP_PHY_INIT_CFG(0x0140, 0x04), /* QSERDES_COM_VCO_TUNE_MAP */
++	QMP_PHY_INIT_CFG(0x0420, 0xc1), /* UFS_PHY_PCS_CTRL1 */
++};
++
++static const struct qmp_ufs_offsets niobe_ufs_offsets = {
++	.serdes = 0,
++	.pcs = 0x400,
++	.tx = 0x1000,
++	.rx = 0x1200,
++	.tx2 = 0x1800,
++	.rx2 = 0x1a00,
++};
++
++static const unsigned int niobe_ufs_regs[QPHY_LAYOUT_SIZE] = {
++	[QPHY_SW_RESET] = 0x008,
++	[QPHY_START_CTRL] = 0x000,
++	[QPHY_PCS_READY_STATUS] = 0x1a8,
++	[QPHY_PCS_POWER_DOWN_CONTROL] = 0x004,
++};
++
++static const char * const niobe_ufs_supplies[] = {
++	"vdd-phy-gdsc", "vdda-phy", "vdda-pll", "vdda-qref",
++};
++
++static const struct qmp_phy_cfg niobe_ufs_cfg = {
++	.lanes = 2,
++	.offsets = &niobe_ufs_offsets,
++	.max_supported_gear = UFS_HS_G5,
++	.vreg_list = niobe_ufs_supplies,
++	.num_vregs = ARRAY_SIZE(niobe_ufs_supplies),
++	.regs = niobe_ufs_regs,
++};
++
++static void qmp_ufs_init_niobe(struct qmp_ufs *qmp)
++{
++	void __iomem *base = qmp->serdes;
++	void __iomem *pcs = qmp->pcs;
++
++	qphy_setbits(pcs, niobe_ufs_regs[QPHY_SW_RESET], SW_RESET);
++	qmp_configure(qmp->dev, base, niobe_g5, ARRAY_SIZE(niobe_g5));
++	if (qmp->submode == UFS_HS_G4)
++		qmp_configure(qmp->dev, base, niobe_g4, ARRAY_SIZE(niobe_g4));
++	qmp_configure(qmp->dev, base, niobe_lane2, ARRAY_SIZE(niobe_lane2));
++	if (qmp->mode == PHY_MODE_UFS_HS_B)
++		qmp_configure(qmp->dev, base, niobe_rate_b, ARRAY_SIZE(niobe_rate_b));
++	qphy_clrbits(pcs, niobe_ufs_regs[QPHY_SW_RESET], SW_RESET);
++}
++
+ static void qmp_ufs_serdes_init(struct qmp_ufs *qmp, const struct qmp_phy_cfg_tbls *tbls)
+ {
+ 	void __iomem *serdes = qmp->serdes;
+@@ -1643,7 +1817,7 @@
+ 	int ret;
+ 	dev_vdbg(qmp->dev, "Initializing QMP phy\n");
+ 
+-	if (cfg->no_pcs_sw_reset) {
++	if (cfg->no_pcs_sw_reset || cfg == &niobe_ufs_cfg) {
+ 		/*
+ 		 * Get UFS reset, which is delayed until now to avoid a
+ 		 * circular dependency where UFS needs its PHY, but the PHY
+@@ -1652,7 +1826,8 @@
+ 		if (!qmp->ufs_reset) {
+ 			qmp->ufs_reset =
+ 				devm_reset_control_get_exclusive(qmp->dev,
+-								 "ufsphy");
++								 cfg == &niobe_ufs_cfg ?
++								 NULL : "ufsphy");
+ 
+ 			if (IS_ERR(qmp->ufs_reset)) {
+ 				ret = PTR_ERR(qmp->ufs_reset);
+@@ -1686,14 +1861,17 @@
+ 	unsigned int val;
+ 	int ret;
+ 
+-	qmp_ufs_init_registers(qmp, cfg);
++	if (cfg == &niobe_ufs_cfg)
++		qmp_ufs_init_niobe(qmp);
++	else
++		qmp_ufs_init_registers(qmp, cfg);
+ 
+ 	ret = reset_control_deassert(qmp->ufs_reset);
+ 	if (ret)
+ 		return ret;
+ 
+ 	/* Pull PHY out of reset state */
+-	if (!cfg->no_pcs_sw_reset)
++	if (!cfg->no_pcs_sw_reset && cfg != &niobe_ufs_cfg)
+ 		qphy_clrbits(pcs, cfg->regs[QPHY_SW_RESET], SW_RESET);
+ 
+ 	/* start SerDes */
+@@ -1701,6 +1879,7 @@
+ 
+ 	status = pcs + cfg->regs[QPHY_PCS_READY_STATUS];
+ 	ret = readl_poll_timeout(status, val, (val & PCS_READY), 200,
++				 cfg == &niobe_ufs_cfg ? 1000000 :
+ 				 PHY_INIT_COMPLETE_TIMEOUT);
+ 	if (ret) {
+ 		dev_err(qmp->dev, "phy initialization timed-out\n");
+@@ -1768,7 +1947,8 @@
+ 	struct qmp_ufs *qmp = phy_get_drvdata(phy);
+ 	const struct qmp_phy_cfg *cfg = qmp->cfg;
+ 
+-	if (submode > cfg->max_supported_gear || submode == 0) {
++	if (submode > cfg->max_supported_gear || submode == 0 ||
++	    (cfg == &niobe_ufs_cfg && submode < UFS_HS_G4)) {
+ 		dev_err(qmp->dev, "Invalid PHY submode %d\n", submode);
+ 		return -EINVAL;
+ 	}
+@@ -1801,6 +1981,32 @@
+ 		qmp->vregs[i].supply = cfg->vreg_list[i];
+ 
+ 	return devm_regulator_bulk_get(dev, num, qmp->vregs);
++}
++
++static int qmp_ufs_niobe_check_dt(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct resource *res;
++	u32 lanes;
++	int i;
++
++	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
++	if (!res || resource_size(res) < 0x2000)
++		return dev_err_probe(dev, -EINVAL, "invalid Niobe register window\n");
++
++	if (of_property_read_u32(dev->of_node, "lanes-per-direction", &lanes) ||
++	    lanes != niobe_ufs_cfg.lanes)
++		return dev_err_probe(dev, -EINVAL, "expected two Niobe lanes\n");
++
++	for (i = 0; i < niobe_ufs_cfg.num_vregs; i++) {
++		char prop[32];
++
++		snprintf(prop, sizeof(prop), "%s-supply", niobe_ufs_supplies[i]);
++		if (!of_property_present(dev->of_node, prop))
++			return dev_err_probe(dev, -EINVAL, "missing %s\n", prop);
++	}
++
++	return 0;
+ }
+ 
+ static int qmp_ufs_clk_init(struct qmp_ufs *qmp)
+@@ -1959,6 +2165,12 @@
+ 	qmp->cfg = of_device_get_match_data(dev);
+ 	if (!qmp->cfg)
+ 		return -EINVAL;
++
++	if (qmp->cfg == &niobe_ufs_cfg) {
++		ret = qmp_ufs_niobe_check_dt(pdev);
++		if (ret)
++			return ret;
++	}
+ 
+ 	ret = qmp_ufs_clk_init(qmp);
+ 	if (ret)
+@@ -1979,9 +2191,12 @@
+ 	if (ret)
+ 		goto err_node_put;
+ 
+-	ret = qmp_ufs_register_clocks(qmp, np);
+-	if (ret)
+-		goto err_node_put;
++	/* The downstream Niobe DT supplies separate fixed symbol clocks. */
++	if (qmp->cfg != &niobe_ufs_cfg || of_property_present(np, "#clock-cells")) {
++		ret = qmp_ufs_register_clocks(qmp, np);
++		if (ret)
++			goto err_node_put;
++	}
+ 
+ 	qmp->phy = devm_phy_create(dev, np, &qcom_qmp_ufs_phy_ops);
+ 	if (IS_ERR(qmp->phy)) {
+@@ -2005,6 +2220,9 @@
+ 
+ static const struct of_device_id qmp_ufs_of_match_table[] = {
+ 	{
++		.compatible = "qcom,ufs-phy-qmp-v4-niobe",
++		.data = &niobe_ufs_cfg,
++	}, {
+ 		.compatible = "qcom,msm8996-qmp-ufs-phy",
+ 		.data = &msm8996_ufsphy_cfg,
+ 	}, {

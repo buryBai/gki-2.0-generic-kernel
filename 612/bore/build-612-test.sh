@@ -5,9 +5,9 @@ export LC_ALL=C
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 ack=105b5745f1d771060aa9fb7f75821f69bb2298fd
-variant=${1:?Usage: build-612-test.sh baseline|schedulers BUILD_DIR}
+variant=${1:?Usage: build-612-test.sh baseline|schedulers|onyx-pinctrl|onyx-ufs-phy|qcom-pgtable-alloc|qcom-qsmmu-diag BUILD_DIR}
 work_dir=${2:?BUILD_DIR must be a new directory}
-case "$variant" in baseline|schedulers) ;; *) exit 2 ;; esac
+case "$variant" in baseline|schedulers|onyx-pinctrl|onyx-ufs-phy|qcom-pgtable-alloc|qcom-qsmmu-diag) ;; *) exit 2 ;; esac
 mkdir -- "$work_dir"
 work_dir=$(cd -- "$work_dir" && pwd)
 src=$work_dir/common
@@ -28,14 +28,27 @@ test "$(git -C "$src" rev-parse HEAD)" = "$ack"
 } > "$evidence/source.txt"
 cp "$src/build.config.constants" "$evidence/ack-build.config.constants"
 
+patches=()
 if [[ $variant == schedulers ]]; then
-    for patch in "$script_dir/bore-7.0.0-6.12-ack.patch" \
-                 "$script_dir/adios-3.3.0-6.12-ack.patch"; do
-        git -C "$src" apply --check --whitespace=error-all "$patch"
-        git -C "$src" apply --whitespace=error-all "$patch"
-        sha256sum "$patch" >> "$evidence/source.txt"
-    done
+    patches=("$script_dir/bore-7.0.0-6.12-ack.patch" "$script_dir/adios-3.3.0-6.12-ack.patch")
+elif [[ $variant == onyx-* ]]; then
+    patches=("$script_dir/../onyx/pinctrl-tuna-6.12.patch")
+    if [[ $variant == onyx-ufs-phy ]]; then
+        patches+=("$script_dir/../onyx/ufs-phy-niobe-6.12.patch"
+                  "$script_dir/../onyx/tcsr-tuna-6.12.patch"
+                  "$script_dir/../onyx/rpmh-rsc-apss-6.12.patch"
+                  "$script_dir/../onyx/rpmh-arc-6.12.patch"
+                  "$script_dir/../onyx/clk-branch-hw-ctl-6.12.patch"
+                  "$script_dir/../onyx/gcc-tuna-6.12.patch"
+                  "$script_dir/../onyx/noc-tuna-ufs-6.12.patch"
+                  "$script_dir/../onyx/ufs-host-supplies-6.12.patch")
+    fi
 fi
+for patch in "${patches[@]}"; do
+    git -C "$src" apply --check --whitespace=error-all "$patch"
+    git -C "$src" apply --whitespace=error-all "$patch"
+    sha256sum "$patch" >> "$evidence/source.txt"
+done
 
 gki_make=(make -C "$src" O="$out" ARCH=arm64 LLVM=-19 LOCALVERSION=)
 config=("$src/scripts/config" --file "$out/.config")
@@ -51,6 +64,25 @@ config=("$src/scripts/config" --file "$out/.config")
 if [[ $variant == schedulers ]]; then
     "${config[@]}" --enable SCHED_BORE --enable MQ_IOSCHED_ADIOS \
         --disable MQ_IOSCHED_DEFAULT_ADIOS
+elif [[ $variant == onyx-* ]]; then
+    "${config[@]}" --enable ARCH_QCOM --enable PINCTRL_MSM --module PINCTRL_TUNA
+fi
+if [[ $variant == onyx-ufs-phy ]]; then
+    # The QMP menu requires OF, COMMON_CLK and ARCH_QCOM (or COMPILE_TEST).
+    "${config[@]}" --enable OF --enable COMMON_CLK \
+        --module PHY_QCOM_QMP --module PHY_QCOM_QMP_UFS \
+        --module COMMON_CLK_QCOM --module SM_TCSRCC_TUNA --module SM_GCC_TUNA \
+        --enable INTERCONNECT --module INTERCONNECT_QCOM --module INTERCONNECT_QCOM_TUNA_UFS \
+        --enable COMPILE_TEST --enable REGULATOR --enable QCOM_COMMAND_DB --enable QCOM_RPMH \
+        --enable SCSI_UFSHCD --enable SCSI_UFSHCD_PLATFORM --module SCSI_UFS_QCOM \
+        --module REGULATOR_QCOM_RPMH_ONYX_ARC --module REGULATOR_QCOM_ONYX_UFS_GDSC
+fi
+if [[ $variant == qcom-pgtable-alloc || $variant == qcom-qsmmu-diag ]]; then
+    "${config[@]}" --enable QCOM_SCM
+fi
+if [[ $variant == qcom-qsmmu-diag ]]; then
+    "${config[@]}" --enable ARCH_QCOM --enable IOMMU_SUPPORT --module ARM_SMMU \
+        --enable ARM_SMMU_DISABLE_BYPASS_BY_DEFAULT
 fi
 "${gki_make[@]}" olddefconfig
 cp "$out/.config" "$evidence/kernel.config"
@@ -65,9 +97,45 @@ if [[ $variant == schedulers ]]; then
     grep -Fx 'CONFIG_SCHED_BORE=y' "$out/.config"
     grep -Fx 'CONFIG_MQ_IOSCHED_ADIOS=y' "$out/.config"
     grep -Fx '# CONFIG_MQ_IOSCHED_DEFAULT_ADIOS is not set' "$out/.config"
+elif [[ $variant == onyx-* ]]; then
+    grep -Fx 'CONFIG_PINCTRL_MSM=y' "$out/.config"
+    grep -Fx 'CONFIG_PINCTRL_TUNA=m' "$out/.config"
+    grep -Fx 'CONFIG_MODVERSIONS=y' "$out/.config"
+fi
+if [[ $variant == onyx-ufs-phy ]]; then
+    for option in ARCH_QCOM OF COMMON_CLK GENERIC_PHY; do
+        grep -Fx "CONFIG_$option=y" "$out/.config"
+    done
+    grep -Fx 'CONFIG_PHY_QCOM_QMP=m' "$out/.config"
+    grep -Fx 'CONFIG_PHY_QCOM_QMP_UFS=m' "$out/.config"
+    grep -Ex 'CONFIG_COMMON_CLK_QCOM=(y|m)' "$out/.config"
+    grep -Fx 'CONFIG_SM_TCSRCC_TUNA=m' "$out/.config"
+    grep -Fx 'CONFIG_SM_GCC_TUNA=m' "$out/.config"
+    grep -Fx 'CONFIG_INTERCONNECT_QCOM_TUNA_UFS=m' "$out/.config"
+    grep -Fx 'CONFIG_REGULATOR_QCOM_RPMH_ONYX_ARC=m' "$out/.config"
+    grep -Fx 'CONFIG_REGULATOR_QCOM_ONYX_UFS_GDSC=m' "$out/.config"
+    grep -Fx 'CONFIG_REGULATOR_PROXY_CONSUMER=m' "$out/.config"
+    grep -Fx 'CONFIG_QCOM_RPMH=y' "$out/.config"
+    grep -Fx 'CONFIG_SCSI_UFS_QCOM=m' "$out/.config"
 fi
 
-"${gki_make[@]}" -j"${JOBS:-4}" Image
+build_targets=(Image)
+if [[ $variant == onyx-* || $variant == qcom-pgtable-alloc || $variant == qcom-qsmmu-diag ]]; then
+    build_targets+=(modules)
+fi
+if [[ $variant == qcom-pgtable-alloc || $variant == qcom-qsmmu-diag ]]; then
+    grep -Fx 'CONFIG_QCOM_SCM=y' "$out/.config"
+    grep -Fx 'CONFIG_MODVERSIONS=y' "$out/.config"
+fi
+if [[ $variant == qcom-qsmmu-diag ]]; then
+    grep -Fx 'CONFIG_ARM_SMMU=m' "$out/.config"
+fi
+"${gki_make[@]}" -j"${JOBS:-4}" "${build_targets[@]}"
+if [[ $variant == qcom-pgtable-alloc ]]; then
+    bash "$script_dir/../onyx/check-qcom-pgtable-build.sh" "$src" "$out" "$evidence"
+elif [[ $variant == qcom-qsmmu-diag ]]; then
+    bash "$script_dir/../onyx/check-qsmmuv500-build.sh" "$src" "$out" "$evidence"
+fi
 release=$(<"$out/include/config/kernel.release")
 test "$release" = "6.12.52-android16-6-ci-$variant"
 image=$out/arch/arm64/boot/Image
@@ -88,4 +156,59 @@ fi
 cmp "$evidence/kernel.config" "$evidence/image.config"
 printf '%s\n' "$release" > "$evidence/kernel.release"
 cp "$image" "$evidence/Image"
-(cd "$evidence" && sha256sum Image kernel.config > SHA256SUMS)
+hash_files=(Image kernel.config)
+collect_module_evidence() {
+    local module=$1 label=$2 alias=$3 vermagic
+    test -s "$module"
+    llvm-readelf-19 -h "$module" > "$evidence/$label-elf.txt"
+    grep -Eq 'Machine:[[:space:]]+AArch64$' "$evidence/$label-elf.txt"
+    modinfo -F alias "$module" > "$evidence/$label-aliases.txt"
+    grep -Fx "$alias" "$evidence/$label-aliases.txt"
+    vermagic=$(modinfo -F vermagic "$module")
+    test "${vermagic%% *}" = "$release"
+    modinfo "$module" > "$evidence/$label-modinfo.txt"
+    cp "$module" "$evidence/"
+    hash_files+=("${module##*/}")
+}
+if [[ $variant == onyx-* ]]; then
+    collect_module_evidence "$out/drivers/pinctrl/qcom/pinctrl-tuna.ko" tuna \
+        'of:N*T*Cqcom,tuna-tlmmC*'
+fi
+if [[ $variant == onyx-ufs-phy ]]; then
+    awk '$3 ~ /^rpmh_onyx_unregister_drv_device(\.|$)/ { print; found = 1 } END { exit !found }' \
+        "$out/System.map" > "$evidence/rpmh-apss-symbol.txt"
+    collect_module_evidence "$out/drivers/ufs/host/ufs-qcom.ko" ufs-host \
+        'of:N*T*Cqcom,ufshcC*'
+    llvm-readelf-19 -sW "$evidence/ufs-qcom.ko" > "$evidence/ufs-host-symbols.txt"
+    awk '$NF ~ /^ufs_qcom_disable_extra_supply(\.|$)/ { print; found = 1 } END { exit !found }' \
+        "$evidence/ufs-host-symbols.txt" > "$evidence/ufs-host-supply-symbol.txt"
+    collect_module_evidence "$out/drivers/phy/qualcomm/phy-qcom-qmp-ufs.ko" niobe \
+        'of:N*T*Cqcom,ufs-phy-qmp-v4-niobeC*'
+    awk '$2 == "clk_branch2_hw_ctl_ops" && $4 == "EXPORT_SYMBOL_GPL" { print; found = 1 } END { exit !found }' \
+        "$out/Module.symvers" > "$evidence/ufs-hw-ctl-symbol.txt"
+    collect_module_evidence "$out/drivers/clk/qcom/tcsrcc-tuna.ko" tcsr-tuna \
+        'of:N*T*Cqcom,tuna-tcsrccC*'
+    collect_module_evidence "$out/drivers/clk/qcom/gcc-tuna.ko" gcc-tuna \
+        'of:N*T*Cqcom,tuna-gccC*'
+    collect_module_evidence "$out/drivers/interconnect/qcom/qnoc-tuna-ufs.ko" noc-tuna-ufs \
+        'of:N*T*Cqcom,tuna-aggre1_nocC*'
+    for fabric in system_noc gem_noc mc_virt cnoc_main cnoc_cfg; do
+        grep -Fx "of:N*T*Cqcom,tuna-${fabric}C*" "$evidence/noc-tuna-ufs-aliases.txt"
+    done
+    collect_module_evidence "$out/drivers/regulator/onyx-rpmh-arc.ko" rpmh-arc \
+        'of:N*T*Cqcom,rpmh-arc-regulatorC*'
+    grep -Fx 'of:N*T*Cqcom,rpmh-vrm-regulatorC*' "$evidence/rpmh-arc-aliases.txt"
+    if grep -Eq '^of:.*Cqcom,rpmh-(xob|pbs)-regulator' "$evidence/rpmh-arc-aliases.txt"; then
+        echo 'Unexpected XOB/PBS support in Onyx ARC/VRM compile candidate' >&2
+        exit 1
+    fi
+    collect_module_evidence "$out/drivers/regulator/onyx-ufs-gdsc.ko" ufs-gdsc \
+        'of:N*T*Cqcom,gdscC*'
+    proxy=$out/drivers/regulator/proxy-consumer.ko
+    test -s "$proxy"
+    proxy_vermagic=$(modinfo -F vermagic "$proxy")
+    test "${proxy_vermagic%% *}" = "$release"
+    cp "$proxy" "$evidence/"
+    hash_files+=(proxy-consumer.ko)
+fi
+(cd "$evidence" && sha256sum "${hash_files[@]}" > SHA256SUMS)
