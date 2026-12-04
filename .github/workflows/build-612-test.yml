@@ -2,6 +2,19 @@ name: ACK 6.12 port test
 
 on:
   workflow_dispatch:
+    inputs:
+      variant:
+        description: Build all variants or select one diagnostic
+        type: choice
+        default: all
+        options:
+          - all
+          - baseline
+          - schedulers
+          - onyx-pinctrl
+          - onyx-ufs-phy
+          - qcom-pgtable-alloc
+          - qcom-qsmmu-diag
 
 permissions:
   contents: read
@@ -13,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [baseline, schedulers]
+        variant: ${{ fromJSON(inputs.variant == 'all' && '["baseline","schedulers","onyx-pinctrl","onyx-ufs-phy","qcom-pgtable-alloc","qcom-qsmmu-diag"]' || format('["{0}"]', inputs.variant)) }}
     env:
       VARIANT: ${{ matrix.variant }}
       JOBS: '4'
@@ -26,8 +39,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             clang-19 lld-19 llvm-19 build-essential bison flex bc cpio \
-            libssl-dev libelf-dev libdw-dev dwarves zlib1g-dev zstd git python3
-      - name: Build and check ARM64 Image
+            libssl-dev libelf-dev libdw-dev dwarves zlib1g-dev zstd git python3 kmod
+      - name: Build and check ARM64 artifacts
         run: |
           set -o pipefail
           bash 612/bore/build-612-test.sh "$VARIANT" "$RUNNER_TEMP/ack612" 2>&1 | tee "$RUNNER_TEMP/ack612.log"
