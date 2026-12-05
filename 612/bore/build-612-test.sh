@@ -37,11 +37,22 @@ elif [[ $variant == onyx-* ]]; then
         patches+=("$script_dir/../onyx/ufs-phy-niobe-6.12.patch"
                   "$script_dir/../onyx/tcsr-tuna-6.12.patch"
                   "$script_dir/../onyx/rpmh-rsc-apss-6.12.patch"
+                  "$script_dir/../onyx/clk-rpmh-tuna-6.12.patch"
                   "$script_dir/../onyx/rpmh-arc-6.12.patch"
                   "$script_dir/../onyx/clk-branch-hw-ctl-6.12.patch"
                   "$script_dir/../onyx/gcc-tuna-6.12.patch"
                   "$script_dir/../onyx/noc-tuna-ufs-6.12.patch"
                   "$script_dir/../onyx/ufs-host-supplies-6.12.patch")
+    fi
+    if [[ $variant == onyx-storage-integrated ]]; then
+        patches+=("$script_dir/../onyx/scm-ice-wrapped-6.12.patch"
+                  "$script_dir/../onyx/ice-ufs-host-clock-6.12.patch"
+                  "$script_dir/../onyx/ufs-hce-pre-error-6.12.patch"
+                  "$script_dir/../onyx/ufs-ice-pre-enable-6.12.patch"
+                  "$script_dir/../onyx/ice-hwkm-lifecycle-6.12.patch"
+                  "$script_dir/../onyx/ice-hwkm-wrapped-ops-6.12.patch"
+                  "$script_dir/../onyx/ufs-wrapped-profile-6.12.patch"
+                  "$script_dir/../onyx/ufs-shared-ice-alg3-6.12.patch")
     fi
 fi
 for patch in "${patches[@]}"; do
@@ -71,7 +82,7 @@ if [[ $variant == onyx-ufs-phy || $variant == onyx-storage-integrated ]]; then
     # Use the native ARM64 Qualcomm dependencies and preserve module CRCs.
     "${config[@]}" --enable OF --enable COMMON_CLK --disable COMPILE_TEST \
         --module PHY_QCOM_QMP --module PHY_QCOM_QMP_UFS \
-        --module COMMON_CLK_QCOM --module SM_TCSRCC_TUNA --module SM_GCC_TUNA \
+        --module COMMON_CLK_QCOM --module QCOM_CLK_RPMH --module SM_TCSRCC_TUNA --module SM_GCC_TUNA \
         --enable INTERCONNECT --module INTERCONNECT_QCOM --module INTERCONNECT_QCOM_TUNA_UFS \
         --enable REGULATOR --enable QCOM_COMMAND_DB --enable QCOM_RPMH \
         --enable SCSI_UFSHCD --enable SCSI_UFSHCD_PLATFORM --module SCSI_UFS_QCOM \
@@ -84,6 +95,10 @@ fi
 if [[ $variant == qcom-qsmmu-diag || $variant == onyx-storage-integrated ]]; then
     "${config[@]}" --enable ARCH_QCOM --enable IOMMU_SUPPORT --module ARM_SMMU \
         --enable ARM_SMMU_DISABLE_BYPASS_BY_DEFAULT
+fi
+if [[ $variant == onyx-storage-integrated ]]; then
+    "${config[@]}" --disable QCOM_TZMEM_MODE_GENERIC --enable QCOM_TZMEM_MODE_SHMBRIDGE \
+        --enable BLK_INLINE_ENCRYPTION --enable SCSI_UFS_CRYPTO
 fi
 "${gki_make[@]}" olddefconfig
 cp "$out/.config" "$evidence/kernel.config"
@@ -130,6 +145,7 @@ if [[ $variant == onyx-ufs-phy || $variant == onyx-storage-integrated ]]; then
     require_config -Fx 'CONFIG_REGULATOR_QCOM_ONYX_UFS_GDSC=m'
     require_config -Fx 'CONFIG_REGULATOR_PROXY_CONSUMER=m'
     require_config -Fx 'CONFIG_QCOM_RPMH=y'
+    require_config -Fx 'CONFIG_QCOM_CLK_RPMH=m'
     require_config -Fx 'CONFIG_SCSI_UFS_QCOM=m'
 fi
 
@@ -145,7 +161,23 @@ if [[ $variant == qcom-qsmmu-diag || $variant == onyx-storage-integrated ]]; the
     require_config -Fx 'CONFIG_ARM_SMMU=m'
     require_config -Fx 'CONFIG_QCOM_SCM=y'
 fi
+if [[ $variant == onyx-storage-integrated ]]; then
+    require_config -Fx 'CONFIG_QCOM_TZMEM_MODE_SHMBRIDGE=y'
+    require_config -Fx 'CONFIG_BLK_INLINE_ENCRYPTION=y'
+    require_config -Fx 'CONFIG_SCSI_UFS_CRYPTO=y'
+fi
 "${gki_make[@]}" -j"${JOBS:-4}" "${build_targets[@]}"
+if [[ $variant == onyx-storage-integrated ]]; then
+    for symbol in qcom_scm_ice_wrapped_available qcom_scm_ice_set_wrapped_key \
+        qcom_scm_ice_clear_wrapped_key qcom_scm_ice_derive_sw_secret; do
+        awk -v symbol="$symbol" '$2 == symbol && $3 == "vmlinux" && $4 == "EXPORT_SYMBOL_GPL" {
+            print; found = 1
+        } END { exit !found }' "$out/Module.symvers" || {
+            printf 'Missing built-in GPL export: %s\n' "$symbol" >&2
+            exit 1
+        }
+    done > "$evidence/scm-ice-wrapped-exports.txt"
+fi
 if [[ $variant == qcom-pgtable-alloc ]]; then
     bash "$script_dir/../onyx/check-qcom-pgtable-build.sh" "$src" "$out" "$evidence"
 elif [[ $variant == qcom-qsmmu-diag || $variant == onyx-storage-integrated ]]; then
@@ -201,6 +233,8 @@ if [[ $variant == onyx-ufs-phy || $variant == onyx-storage-integrated ]]; then
         'of:N*T*Cqcom,ufs-phy-qmp-v4-niobeC*'
     awk '$2 == "clk_branch2_hw_ctl_ops" && $4 == "EXPORT_SYMBOL_GPL" { print; found = 1 } END { exit !found }' \
         "$out/Module.symvers" > "$evidence/ufs-hw-ctl-symbol.txt"
+    collect_module_evidence "$out/drivers/clk/qcom/clk-rpmh.ko" rpmh-tuna-clock \
+        'of:N*T*Cqcom,tuna-rpmh-clkC*'
     collect_module_evidence "$out/drivers/clk/qcom/tcsrcc-tuna.ko" tcsr-tuna \
         'of:N*T*Cqcom,tuna-tcsrccC*'
     collect_module_evidence "$out/drivers/clk/qcom/gcc-tuna.ko" gcc-tuna \
@@ -228,5 +262,25 @@ if [[ $variant == onyx-ufs-phy || $variant == onyx-storage-integrated ]]; then
 fi
 if [[ $variant == onyx-storage-integrated ]]; then
     python3 "$script_dir/../onyx/collect-storage-modules.py" "$out" "$evidence"
+    for symbol in qcom_ice_wrapped_supported qcom_ice_program_wrapped_key \
+                  qcom_ice_evict_wrapped_key qcom_ice_derive_sw_secret; do
+        awk -v symbol="$symbol" '
+            $7 == "UND" && $8 == symbol { print; found = 1 }
+            END { exit !found }
+        ' "$evidence/ufs-host-symbols.txt" || {
+            printf 'Missing UFS host import: %s\n' "$symbol" >&2
+            exit 1
+        }
+        awk -v symbol="$symbol" '
+            $2 == symbol && $3 ~ /(^|\/)qcom_ice$/ && $4 == "EXPORT_SYMBOL_GPL" {
+                print; found = 1
+            }
+            END { exit !found }
+        ' "$out/Module.symvers" || {
+            printf 'Missing qcom_ice GPL export: %s\n' "$symbol" >&2
+            exit 1
+        }
+    done > "$evidence/ufs-wrapped-ice-linkage.txt"
+    hash_files+=(ufs-wrapped-ice-linkage.txt)
 fi
 (cd "$evidence" && sha256sum "${hash_files[@]}" > SHA256SUMS)

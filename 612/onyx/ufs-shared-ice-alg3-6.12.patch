@@ -1,0 +1,106 @@
+--- a/drivers/ufs/host/ufs-qcom.c
++++ b/drivers/ufs/host/ufs-qcom.c
+@@ -115,6 +115,66 @@
+ 		of_property_match_string(np, "clock-names", "core_clk_ice") >= 0;
+ }
+ 
++/* Onyx uses the downstream instantaneous shared ICE allocation (alg3). */
++#define UFS_QCOM_SHARED_ICE_CONFIG		0x260c
++#define UFS_QCOM_SHARED_ICE_ALG3_NUM_CORE	0x2664
++#define UFS_QCOM_SHARED_ICE_ALG3		BIT(1)
++
++static int ufs_qcom_init_shared_ice(struct ufs_qcom_host *host)
++{
++	struct ufs_hba *hba = host->hba;
++	struct device_node *np = hba->dev->of_node;
++	struct device_node *config, *algorithm;
++	struct resource *regs;
++	const char *name;
++	u32 cores[4];
++	int i, err;
++
++	if (!ufs_qcom_requires_hwkm(np) ||
++	    !of_property_present(np, "shared-ice-cfg"))
++		return 0;
++	if (host->hw_ver.major < 5)
++		return -EOPNOTSUPP;
++
++	regs = platform_get_resource(to_platform_device(hba->dev), IORESOURCE_MEM, 0);
++	if (!regs || resource_size(regs) < UFS_QCOM_SHARED_ICE_ALG3_NUM_CORE + sizeof(u32))
++		return -EINVAL;
++
++	config = of_parse_phandle(np, "shared-ice-cfg", 0);
++	if (!config)
++		return -EINVAL;
++	algorithm = of_get_next_available_child(config, NULL);
++	of_node_put(config);
++	if (!algorithm)
++		return -EINVAL;
++
++	err = of_property_read_string(algorithm, "alg-name", &name);
++	if (err)
++		goto put_algorithm;
++	if (strcmp(name, "alg3")) {
++		err = -EOPNOTSUPP;
++		goto put_algorithm;
++	}
++	err = of_property_read_variable_u32_array(algorithm, "num-core", cores,
++						  ARRAY_SIZE(cores), ARRAY_SIZE(cores));
++	if (err < 0)
++		goto put_algorithm;
++
++	for (i = 0; i < ARRAY_SIZE(cores); i++) {
++		if (cores[i] > U8_MAX) {
++			err = -EINVAL;
++			goto put_algorithm;
++		}
++	}
++	host->shared_ice_alg3_cores = cores[0] | (cores[1] << 8) |
++				      (cores[2] << 16) | (cores[3] << 24);
++	host->shared_ice_alg3 = true;
++	err = 0;
++put_algorithm:
++	of_node_put(algorithm);
++	return err;
++}
++
+ #ifdef CONFIG_SCSI_UFS_CRYPTO
+ 
+ static inline int ufs_qcom_ice_enable(struct ufs_qcom_host *host)
+@@ -565,6 +625,12 @@
+ 			ufs_qcom_disable_lane_clks(host);
+ 		break;
+ 	case POST_CHANGE:
++		if (host->shared_ice_alg3) {
++			ufshcd_writel(hba, UFS_QCOM_SHARED_ICE_ALG3,
++				      UFS_QCOM_SHARED_ICE_CONFIG);
++			ufshcd_writel(hba, host->shared_ice_alg3_cores,
++				      UFS_QCOM_SHARED_ICE_ALG3_NUM_CORE);
++		}
+ 		/* check if UFS PHY moved from DISABLED to HIBERN8 */
+ 		err = ufs_qcom_check_hibern8(hba);
+ 		ufs_qcom_enable_hw_clk_gating(hba);
+@@ -1296,6 +1362,12 @@
+ 	ufs_qcom_advertise_quirks(hba);
+ 	ufs_qcom_set_host_params(hba);
+ 	ufs_qcom_set_phy_gear(host);
++
++	err = ufs_qcom_init_shared_ice(host);
++	if (err) {
++		dev_err(hba->dev, "Unable to initialize shared ICE: %d\n", err);
++		goto out_variant_clear;
++	}
+ 
+ 	err = ufs_qcom_ice_init(host);
+ 	if (err)
+--- a/drivers/ufs/host/ufs-qcom.h
++++ b/drivers/ufs/host/ufs-qcom.h
+@@ -200,6 +200,8 @@
+ 	void __iomem *dev_ref_clk_ctrl_mmio;
+ 	bool is_dev_ref_clk_enabled;
+ 	struct ufs_hw_version hw_ver;
++	u32 shared_ice_alg3_cores;
++	bool shared_ice_alg3;
+ 
+ 	u32 dev_ref_clk_en_mask;
+ 

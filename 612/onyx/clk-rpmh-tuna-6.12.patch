@@ -1,0 +1,232 @@
+diff --git a/drivers/clk/qcom/clk-rpmh.c b/drivers/clk/qcom/clk-rpmh.c
+index e6c33010cfbf6942249ad433a7db218133ca87d7..4d32a090ec3c077a65a530384fec52f2f6769bce 100644
+--- a/drivers/clk/qcom/clk-rpmh.c
++++ b/drivers/clk/qcom/clk-rpmh.c
+@@ -9,6 +9,7 @@
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
++#include <linux/slab.h>
+ #include <soc/qcom/cmd-db.h>
+ #include <soc/qcom/rpmh.h>
+ #include <soc/qcom/tcs.h>
+@@ -38,6 +39,7 @@
+  * @res_name:		resource name for the rpmh clock
+  * @div:		clock divider to compute the clock rate
+  * @res_addr:		base address of the rpmh resource within the RPMh
++ * @res_en_offset:	resource enable register offset
+  * @res_on_val:		rpmh clock enable value
+  * @state:		rpmh clock requested state
+  * @aggr_state:		rpmh clock aggregated state
+@@ -52,6 +54,7 @@
+ 	const char *res_name;
+ 	u8 div;
+ 	u32 res_addr;
++	u8 res_en_offset;
+ 	u32 res_on_val;
+ 	u32 state;
+ 	u32 aggr_state;
+@@ -65,6 +68,7 @@
+ struct clk_rpmh_desc {
+ 	struct clk_hw **clks;
+ 	size_t num_clks;
++	bool optional_vrm;
+ };
+ 
+ static DEFINE_MUTEX(rpmh_clk_lock);
+@@ -74,7 +78,7 @@
+ 	static struct clk_rpmh clk_rpmh_##_clk_name##_ao;		\
+ 	static struct clk_rpmh clk_rpmh_##_clk_name = {			\
+ 		.res_name = _res_name,					\
+-		.res_addr = _res_en_offset,				\
++		.res_en_offset = _res_en_offset,				\
+ 		.res_on_val = _res_on,					\
+ 		.div = _div,						\
+ 		.peer = &clk_rpmh_##_clk_name##_ao,			\
+@@ -93,7 +97,7 @@
+ 	};								\
+ 	static struct clk_rpmh clk_rpmh_##_clk_name##_ao= {		\
+ 		.res_name = _res_name,					\
+-		.res_addr = _res_en_offset,				\
++		.res_en_offset = _res_en_offset,				\
+ 		.res_on_val = _res_on,					\
+ 		.div = _div,						\
+ 		.peer = &clk_rpmh_##_clk_name,				\
+@@ -388,6 +392,64 @@
+ DEFINE_CLK_RPMH_BCM(ipa, "IP0");
+ DEFINE_CLK_RPMH_BCM(pka, "PKA0");
+ DEFINE_CLK_RPMH_BCM(qpic_clk, "QP0");
++
++DEFINE_CLK_RPMH_ARC(xo_pad, "xo.lvl", 0x03, 2);
++
++DEFINE_CLK_RPMH_VRM(rf_clk4, _a2, "rfclka4", 2);
++
++DEFINE_CLK_RPMH_VRM(rf_clk5, _a2, "rfclka5", 2);
++
++static struct clk_fixed_factor tuna_bi_tcxo = {
++	.mult = 1,
++	.div = 2,
++	.hw.init = &(const struct clk_init_data) {
++		.name = "bi_tcxo",
++		.ops = &clk_fixed_factor_ops,
++		.parent_hws = (const struct clk_hw *[]) { &clk_rpmh_xo_pad_div2.hw },
++		.num_parents = 1,
++	},
++};
++
++static struct clk_fixed_factor tuna_bi_tcxo_ao = {
++	.mult = 1,
++	.div = 2,
++	.hw.init = &(const struct clk_init_data) {
++		.name = "bi_tcxo_ao",
++		.ops = &clk_fixed_factor_ops,
++		.parent_hws = (const struct clk_hw *[]) { &clk_rpmh_xo_pad_div2_ao.hw },
++		.num_parents = 1,
++	},
++};
++
++static struct clk_hw *tuna_rpmh_clocks[] = {
++	[RPMH_CXO_PAD_CLK]      = &clk_rpmh_xo_pad_div2.hw,
++	[RPMH_CXO_PAD_CLK_A]    = &clk_rpmh_xo_pad_div2_ao.hw,
++	[RPMH_CXO_CLK]          = &tuna_bi_tcxo.hw,
++	[RPMH_CXO_CLK_A]        = &tuna_bi_tcxo_ao.hw,
++	[RPMH_LN_BB_CLK1]	= &clk_rpmh_clk6_a2.hw,
++	[RPMH_LN_BB_CLK1_A]	= &clk_rpmh_clk6_a2_ao.hw,
++	[RPMH_LN_BB_CLK2]	= &clk_rpmh_clk7_a2.hw,
++	[RPMH_LN_BB_CLK2_A]	= &clk_rpmh_clk7_a2_ao.hw,
++	[RPMH_LN_BB_CLK3]	= &clk_rpmh_clk8_a2.hw,
++	[RPMH_LN_BB_CLK3_A]	= &clk_rpmh_clk8_a2_ao.hw,
++	[RPMH_RF_CLK1]		= &clk_rpmh_rf_clk1_a.hw,
++	[RPMH_RF_CLK1_A]	= &clk_rpmh_rf_clk1_a_ao.hw,
++	[RPMH_RF_CLK2]		= &clk_rpmh_rf_clk2_a.hw,
++	[RPMH_RF_CLK2_A]	= &clk_rpmh_rf_clk2_a_ao.hw,
++	[RPMH_RF_CLK3]		= &clk_rpmh_rf_clk3_a.hw,
++	[RPMH_RF_CLK3_A]	= &clk_rpmh_rf_clk3_a_ao.hw,
++	[RPMH_RF_CLK4]		= &clk_rpmh_rf_clk4_a2.hw,
++	[RPMH_RF_CLK4_A]	= &clk_rpmh_rf_clk4_a2_ao.hw,
++	[RPMH_RF_CLK5]		= &clk_rpmh_rf_clk5_a2.hw,
++	[RPMH_RF_CLK5_A]	= &clk_rpmh_rf_clk5_a2_ao.hw,
++	[RPMH_IPA_CLK]		= &clk_rpmh_ipa.hw,
++};
++
++static const struct clk_rpmh_desc clk_rpmh_tuna = {
++	.clks = tuna_rpmh_clocks,
++	.num_clks = ARRAY_SIZE(tuna_rpmh_clocks),
++	.optional_vrm = true,
++};
+ 
+ static struct clk_hw *sar2130p_rpmh_clocks[] = {
+ 	[RPMH_CXO_CLK]		= &clk_rpmh_bi_tcxo_div1.hw,
+@@ -818,6 +880,9 @@
+ 		return ERR_PTR(-EINVAL);
+ 	}
+ 
++	if (rpmh->optional_vrm && !rpmh->clks[idx])
++		return ERR_PTR(-ENOENT);
++
+ 	return rpmh->clks[idx];
+ }
+ 
+@@ -826,12 +891,23 @@
+ 	struct clk_hw **hw_clks;
+ 	struct clk_rpmh *rpmh_clk;
+ 	const struct clk_rpmh_desc *desc;
++	struct clk_rpmh_desc *instance;
+ 	int ret, i;
+ 
+ 	desc = of_device_get_match_data(&pdev->dev);
+ 	if (!desc)
+ 		return -ENODEV;
+ 
++	if (desc->optional_vrm) {
++		instance = devm_kmemdup(&pdev->dev, desc, sizeof(*desc), GFP_KERNEL);
++		if (!instance)
++			return -ENOMEM;
++		instance->clks = devm_kmemdup(&pdev->dev, desc->clks,
++					     sizeof(*hw_clks) * desc->num_clks, GFP_KERNEL);
++		if (!instance->clks)
++			return -ENOMEM;
++		desc = instance;
++	}
+ 	hw_clks = desc->clks;
+ 
+ 	for (i = 0; i < desc->num_clks; i++) {
+@@ -845,29 +921,36 @@
+ 
+ 		name = hw_clks[i]->init->name;
+ 
+-		rpmh_clk = to_clk_rpmh(hw_clks[i]);
+-		res_addr = cmd_db_read_addr(rpmh_clk->res_name);
+-		if (!res_addr) {
+-			dev_err(&pdev->dev, "missing RPMh resource address for %s\n",
+-				rpmh_clk->res_name);
+-			return -ENODEV;
++		if (hw_clks[i]->init->ops != &clk_fixed_factor_ops) {
++			rpmh_clk = to_clk_rpmh(hw_clks[i]);
++			res_addr = cmd_db_read_addr(rpmh_clk->res_name);
++			if (!res_addr && desc->optional_vrm &&
++			    rpmh_clk->res_en_offset == CLK_RPMH_VRM_EN_OFFSET) {
++				hw_clks[i] = NULL;
++				continue;
++			}
++			if (!res_addr) {
++				dev_err(&pdev->dev, "missing RPMh resource address for %s\n",
++					rpmh_clk->res_name);
++				return -ENODEV;
++			}
++
++			data = cmd_db_read_aux_data(rpmh_clk->res_name, &aux_data_len);
++			if (IS_ERR(data)) {
++				ret = PTR_ERR(data);
++				dev_err(&pdev->dev,
++					"error reading RPMh aux data for %s (%d)\n",
++					rpmh_clk->res_name, ret);
++				return ret;
++			}
++
++			/* Convert unit from Khz to Hz */
++			if (aux_data_len == sizeof(*data))
++				rpmh_clk->unit = le32_to_cpu(data->unit) * 1000ULL;
++
++			rpmh_clk->res_addr = res_addr + rpmh_clk->res_en_offset;
++			rpmh_clk->dev = &pdev->dev;
+ 		}
+-
+-		data = cmd_db_read_aux_data(rpmh_clk->res_name, &aux_data_len);
+-		if (IS_ERR(data)) {
+-			ret = PTR_ERR(data);
+-			dev_err(&pdev->dev,
+-				"error reading RPMh aux data for %s (%d)\n",
+-				rpmh_clk->res_name, ret);
+-			return ret;
+-		}
+-
+-		/* Convert unit from Khz to Hz */
+-		if (aux_data_len == sizeof(*data))
+-			rpmh_clk->unit = le32_to_cpu(data->unit) * 1000ULL;
+-
+-		rpmh_clk->res_addr += res_addr;
+-		rpmh_clk->dev = &pdev->dev;
+ 
+ 		ret = devm_clk_hw_register(&pdev->dev, hw_clks[i]);
+ 		if (ret) {
+@@ -890,6 +973,7 @@
+ }
+ 
+ static const struct of_device_id clk_rpmh_match_table[] = {
++	{ .compatible = "qcom,tuna-rpmh-clk", .data = &clk_rpmh_tuna },
+ 	{ .compatible = "qcom,qdu1000-rpmh-clk", .data = &clk_rpmh_qdu1000},
+ 	{ .compatible = "qcom,sa8775p-rpmh-clk", .data = &clk_rpmh_sa8775p},
+ 	{ .compatible = "qcom,sar2130p-rpmh-clk", .data = &clk_rpmh_sar2130p},
+diff --git a/include/dt-bindings/clock/qcom,rpmh.h b/include/dt-bindings/clock/qcom,rpmh.h
+index 0a7d1be0d12465170877f531603941984375ad14..f3e0288420ce250a8a5e2d8ca9c2606cc9430bbe 100644
+--- a/include/dt-bindings/clock/qcom,rpmh.h
++++ b/include/dt-bindings/clock/qcom,rpmh.h
+@@ -33,5 +33,7 @@
+ #define RPMH_HWKM_CLK				24
+ #define RPMH_QLINK_CLK				25
+ #define RPMH_QLINK_CLK_A			26
++#define RPMH_CXO_PAD_CLK			27
++#define RPMH_CXO_PAD_CLK_A			28
+ 
+ #endif

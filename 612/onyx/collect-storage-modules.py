@@ -8,7 +8,7 @@ import sys
 
 QSMMU_MODULES = ('qcom-iommu-util-test', 'onyx-qsmmu-diagnostic')
 ROOTS = (
-    'pinctrl-tuna', 'tcsrcc-tuna', 'gcc-tuna', 'onyx-rpmh-arc',
+    'pinctrl-tuna', 'tcsrcc-tuna', 'clk-rpmh', 'gcc-tuna', 'onyx-rpmh-arc',
     'onyx-ufs-gdsc', 'qnoc-tuna-ufs', *QSMMU_MODULES,
     'phy-qcom-qmp-ufs', 'ufs-qcom',
 )
