@@ -68,17 +68,18 @@ elif [[ $variant == onyx-* ]]; then
     "${config[@]}" --enable ARCH_QCOM --enable PINCTRL_MSM --module PINCTRL_TUNA
 fi
 if [[ $variant == onyx-ufs-phy ]]; then
-    # The QMP menu requires OF, COMMON_CLK and ARCH_QCOM (or COMPILE_TEST).
-    "${config[@]}" --enable OF --enable COMMON_CLK \
+    # Use the native ARM64 Qualcomm dependencies and preserve module CRCs.
+    "${config[@]}" --enable OF --enable COMMON_CLK --disable COMPILE_TEST \
         --module PHY_QCOM_QMP --module PHY_QCOM_QMP_UFS \
         --module COMMON_CLK_QCOM --module SM_TCSRCC_TUNA --module SM_GCC_TUNA \
         --enable INTERCONNECT --module INTERCONNECT_QCOM --module INTERCONNECT_QCOM_TUNA_UFS \
-        --enable COMPILE_TEST --enable REGULATOR --enable QCOM_COMMAND_DB --enable QCOM_RPMH \
+        --enable REGULATOR --enable QCOM_COMMAND_DB --enable QCOM_RPMH \
         --enable SCSI_UFSHCD --enable SCSI_UFSHCD_PLATFORM --module SCSI_UFS_QCOM \
         --module REGULATOR_QCOM_RPMH_ONYX_ARC --module REGULATOR_QCOM_ONYX_UFS_GDSC
 fi
 if [[ $variant == qcom-pgtable-alloc || $variant == qcom-qsmmu-diag ]]; then
-    "${config[@]}" --enable QCOM_SCM
+    # PINCTRL_MSM selects the hidden QCOM_SCM symbol as built-in.
+    "${config[@]}" --enable ARCH_QCOM --enable PINCTRL_MSM
 fi
 if [[ $variant == qcom-qsmmu-diag ]]; then
     "${config[@]}" --enable ARCH_QCOM --enable IOMMU_SUPPORT --module ARM_SMMU \
@@ -90,33 +91,46 @@ if grep -Eq '^CONFIG_DEBUG_INFO_BTF(_MODULES)?=y$' "$out/.config"; then
     printf '%s\n' 'BTF must be disabled for this compile test' >&2
     exit 1
 fi
+require_config() {
+    local match_mode=$1 expected=$2 actual symbol
+    if grep "$match_mode" -- "$expected" "$out/.config"; then
+        return 0
+    fi
+    [[ $expected =~ (CONFIG_[A-Z0-9_]+) ]]
+    symbol=${BASH_REMATCH[1]}
+    actual=$(grep -E "^($symbol=|# $symbol is not set$)" "$out/.config" || true)
+    printf '[config][%s] expected %s, got %s\n' \
+        "$variant" "$expected" "${actual:-<absent>}" >&2
+    return 1
+}
 for option in ARM64_4K_PAGES ANDROID_BINDER_IPC IKCONFIG_PROC; do
-    grep -Fx "CONFIG_$option=y" "$out/.config"
+    require_config -Fx "CONFIG_$option=y"
 done
 if [[ $variant == schedulers ]]; then
-    grep -Fx 'CONFIG_SCHED_BORE=y' "$out/.config"
-    grep -Fx 'CONFIG_MQ_IOSCHED_ADIOS=y' "$out/.config"
-    grep -Fx '# CONFIG_MQ_IOSCHED_DEFAULT_ADIOS is not set' "$out/.config"
+    require_config -Fx 'CONFIG_SCHED_BORE=y'
+    require_config -Fx 'CONFIG_MQ_IOSCHED_ADIOS=y'
+    require_config -Fx '# CONFIG_MQ_IOSCHED_DEFAULT_ADIOS is not set'
 elif [[ $variant == onyx-* ]]; then
-    grep -Fx 'CONFIG_PINCTRL_MSM=y' "$out/.config"
-    grep -Fx 'CONFIG_PINCTRL_TUNA=m' "$out/.config"
-    grep -Fx 'CONFIG_MODVERSIONS=y' "$out/.config"
+    require_config -Fx 'CONFIG_PINCTRL_MSM=y'
+    require_config -Fx 'CONFIG_PINCTRL_TUNA=m'
+    require_config -Fx 'CONFIG_MODVERSIONS=y'
 fi
 if [[ $variant == onyx-ufs-phy ]]; then
+    require_config -Fx '# CONFIG_COMPILE_TEST is not set'
     for option in ARCH_QCOM OF COMMON_CLK GENERIC_PHY; do
-        grep -Fx "CONFIG_$option=y" "$out/.config"
+        require_config -Fx "CONFIG_$option=y"
     done
-    grep -Fx 'CONFIG_PHY_QCOM_QMP=m' "$out/.config"
-    grep -Fx 'CONFIG_PHY_QCOM_QMP_UFS=m' "$out/.config"
-    grep -Ex 'CONFIG_COMMON_CLK_QCOM=(y|m)' "$out/.config"
-    grep -Fx 'CONFIG_SM_TCSRCC_TUNA=m' "$out/.config"
-    grep -Fx 'CONFIG_SM_GCC_TUNA=m' "$out/.config"
-    grep -Fx 'CONFIG_INTERCONNECT_QCOM_TUNA_UFS=m' "$out/.config"
-    grep -Fx 'CONFIG_REGULATOR_QCOM_RPMH_ONYX_ARC=m' "$out/.config"
-    grep -Fx 'CONFIG_REGULATOR_QCOM_ONYX_UFS_GDSC=m' "$out/.config"
-    grep -Fx 'CONFIG_REGULATOR_PROXY_CONSUMER=m' "$out/.config"
-    grep -Fx 'CONFIG_QCOM_RPMH=y' "$out/.config"
-    grep -Fx 'CONFIG_SCSI_UFS_QCOM=m' "$out/.config"
+    require_config -Fx 'CONFIG_PHY_QCOM_QMP=m'
+    require_config -Fx 'CONFIG_PHY_QCOM_QMP_UFS=m'
+    require_config -Ex 'CONFIG_COMMON_CLK_QCOM=(y|m)'
+    require_config -Fx 'CONFIG_SM_TCSRCC_TUNA=m'
+    require_config -Fx 'CONFIG_SM_GCC_TUNA=m'
+    require_config -Fx 'CONFIG_INTERCONNECT_QCOM_TUNA_UFS=m'
+    require_config -Fx 'CONFIG_REGULATOR_QCOM_RPMH_ONYX_ARC=m'
+    require_config -Fx 'CONFIG_REGULATOR_QCOM_ONYX_UFS_GDSC=m'
+    require_config -Fx 'CONFIG_REGULATOR_PROXY_CONSUMER=m'
+    require_config -Fx 'CONFIG_QCOM_RPMH=y'
+    require_config -Fx 'CONFIG_SCSI_UFS_QCOM=m'
 fi
 
 build_targets=(Image)
@@ -124,11 +138,11 @@ if [[ $variant == onyx-* || $variant == qcom-pgtable-alloc || $variant == qcom-q
     build_targets+=(modules)
 fi
 if [[ $variant == qcom-pgtable-alloc || $variant == qcom-qsmmu-diag ]]; then
-    grep -Fx 'CONFIG_QCOM_SCM=y' "$out/.config"
-    grep -Fx 'CONFIG_MODVERSIONS=y' "$out/.config"
+    require_config -Fx 'CONFIG_QCOM_SCM=y'
+    require_config -Fx 'CONFIG_MODVERSIONS=y'
 fi
 if [[ $variant == qcom-qsmmu-diag ]]; then
-    grep -Fx 'CONFIG_ARM_SMMU=m' "$out/.config"
+    require_config -Fx 'CONFIG_ARM_SMMU=m'
 fi
 "${gki_make[@]}" -j"${JOBS:-4}" "${build_targets[@]}"
 if [[ $variant == qcom-pgtable-alloc ]]; then

@@ -7,7 +7,7 @@ diff --git a/drivers/interconnect/qcom/Kconfig b/drivers/interconnect/qcom/Kconf
  
 +config INTERCONNECT_QCOM_TUNA_UFS
 +	tristate "Qualcomm Tuna UFS interconnect compile test"
-+	depends on COMPILE_TEST && INTERCONNECT_QCOM_RPMH_POSSIBLE
++	depends on ARM64 && INTERCONNECT_QCOM_RPMH_POSSIBLE
 +	select INTERCONNECT_QCOM_RPMH
 +	select INTERCONNECT_QCOM_BCM_VOTER
 +

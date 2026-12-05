@@ -7,7 +7,7 @@ diff --git a/drivers/clk/qcom/Kconfig b/drivers/clk/qcom/Kconfig
  
 +config SM_GCC_TUNA
 +	tristate "SM8735 Tuna Global Clock Controller compile test"
-+	depends on COMPILE_TEST && REGULATOR
++	depends on ARM64 && ARCH_QCOM && REGULATOR
 +	help
 +	  Compile the Tuna GCC port candidate for ABI and build verification.
 +
