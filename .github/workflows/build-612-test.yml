@@ -15,6 +15,7 @@ on:
           - onyx-ufs-phy
           - qcom-pgtable-alloc
           - qcom-qsmmu-diag
+          - onyx-storage-integrated
 
 permissions:
   contents: read
@@ -26,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: ${{ fromJSON(inputs.variant == 'all' && '["baseline","schedulers","onyx-pinctrl","onyx-ufs-phy","qcom-pgtable-alloc","qcom-qsmmu-diag"]' || format('["{0}"]', inputs.variant)) }}
+        variant: ${{ fromJSON(inputs.variant == 'all' && '["baseline","schedulers","onyx-pinctrl","onyx-ufs-phy","qcom-pgtable-alloc","qcom-qsmmu-diag","onyx-storage-integrated"]' || format('["{0}"]', inputs.variant)) }}
     env:
       VARIANT: ${{ matrix.variant }}
       JOBS: '4'
