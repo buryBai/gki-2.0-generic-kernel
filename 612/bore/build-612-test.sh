@@ -5,9 +5,9 @@ export LC_ALL=C
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 ack=105b5745f1d771060aa9fb7f75821f69bb2298fd
-variant=${1:?Usage: build-612-test.sh baseline|schedulers|onyx-pinctrl|onyx-ufs-phy|qcom-pgtable-alloc|qcom-qsmmu-diag BUILD_DIR}
+variant=${1:?Usage: build-612-test.sh baseline|schedulers|onyx-pinctrl|onyx-ufs-phy|onyx-storage-integrated|qcom-pgtable-alloc|qcom-qsmmu-diag BUILD_DIR}
 work_dir=${2:?BUILD_DIR must be a new directory}
-case "$variant" in baseline|schedulers|onyx-pinctrl|onyx-ufs-phy|qcom-pgtable-alloc|qcom-qsmmu-diag) ;; *) exit 2 ;; esac
+case "$variant" in baseline|schedulers|onyx-pinctrl|onyx-ufs-phy|onyx-storage-integrated|qcom-pgtable-alloc|qcom-qsmmu-diag) ;; *) exit 2 ;; esac
 mkdir -- "$work_dir"
 work_dir=$(cd -- "$work_dir" && pwd)
 src=$work_dir/common
@@ -33,7 +33,7 @@ if [[ $variant == schedulers ]]; then
     patches=("$script_dir/bore-7.0.0-6.12-ack.patch" "$script_dir/adios-3.3.0-6.12-ack.patch")
 elif [[ $variant == onyx-* ]]; then
     patches=("$script_dir/../onyx/pinctrl-tuna-6.12.patch")
-    if [[ $variant == onyx-ufs-phy ]]; then
+    if [[ $variant == onyx-ufs-phy || $variant == onyx-storage-integrated ]]; then
         patches+=("$script_dir/../onyx/ufs-phy-niobe-6.12.patch"
                   "$script_dir/../onyx/tcsr-tuna-6.12.patch"
                   "$script_dir/../onyx/rpmh-rsc-apss-6.12.patch"
@@ -67,7 +67,7 @@ if [[ $variant == schedulers ]]; then
 elif [[ $variant == onyx-* ]]; then
     "${config[@]}" --enable ARCH_QCOM --enable PINCTRL_MSM --module PINCTRL_TUNA
 fi
-if [[ $variant == onyx-ufs-phy ]]; then
+if [[ $variant == onyx-ufs-phy || $variant == onyx-storage-integrated ]]; then
     # Use the native ARM64 Qualcomm dependencies and preserve module CRCs.
     "${config[@]}" --enable OF --enable COMMON_CLK --disable COMPILE_TEST \
         --module PHY_QCOM_QMP --module PHY_QCOM_QMP_UFS \
@@ -81,7 +81,7 @@ if [[ $variant == qcom-pgtable-alloc || $variant == qcom-qsmmu-diag ]]; then
     # PINCTRL_MSM selects the hidden QCOM_SCM symbol as built-in.
     "${config[@]}" --enable ARCH_QCOM --enable PINCTRL_MSM
 fi
-if [[ $variant == qcom-qsmmu-diag ]]; then
+if [[ $variant == qcom-qsmmu-diag || $variant == onyx-storage-integrated ]]; then
     "${config[@]}" --enable ARCH_QCOM --enable IOMMU_SUPPORT --module ARM_SMMU \
         --enable ARM_SMMU_DISABLE_BYPASS_BY_DEFAULT
 fi
@@ -115,7 +115,7 @@ elif [[ $variant == onyx-* ]]; then
     require_config -Fx 'CONFIG_PINCTRL_TUNA=m'
     require_config -Fx 'CONFIG_MODVERSIONS=y'
 fi
-if [[ $variant == onyx-ufs-phy ]]; then
+if [[ $variant == onyx-ufs-phy || $variant == onyx-storage-integrated ]]; then
     require_config -Fx '# CONFIG_COMPILE_TEST is not set'
     for option in ARCH_QCOM OF COMMON_CLK GENERIC_PHY; do
         require_config -Fx "CONFIG_$option=y"
@@ -141,13 +141,14 @@ if [[ $variant == qcom-pgtable-alloc || $variant == qcom-qsmmu-diag ]]; then
     require_config -Fx 'CONFIG_QCOM_SCM=y'
     require_config -Fx 'CONFIG_MODVERSIONS=y'
 fi
-if [[ $variant == qcom-qsmmu-diag ]]; then
+if [[ $variant == qcom-qsmmu-diag || $variant == onyx-storage-integrated ]]; then
     require_config -Fx 'CONFIG_ARM_SMMU=m'
+    require_config -Fx 'CONFIG_QCOM_SCM=y'
 fi
 "${gki_make[@]}" -j"${JOBS:-4}" "${build_targets[@]}"
 if [[ $variant == qcom-pgtable-alloc ]]; then
     bash "$script_dir/../onyx/check-qcom-pgtable-build.sh" "$src" "$out" "$evidence"
-elif [[ $variant == qcom-qsmmu-diag ]]; then
+elif [[ $variant == qcom-qsmmu-diag || $variant == onyx-storage-integrated ]]; then
     bash "$script_dir/../onyx/check-qsmmuv500-build.sh" "$src" "$out" "$evidence"
 fi
 release=$(<"$out/include/config/kernel.release")
@@ -188,7 +189,7 @@ if [[ $variant == onyx-* ]]; then
     collect_module_evidence "$out/drivers/pinctrl/qcom/pinctrl-tuna.ko" tuna \
         'of:N*T*Cqcom,tuna-tlmmC*'
 fi
-if [[ $variant == onyx-ufs-phy ]]; then
+if [[ $variant == onyx-ufs-phy || $variant == onyx-storage-integrated ]]; then
     awk '$3 ~ /^rpmh_onyx_unregister_drv_device(\.|$)/ { print; found = 1 } END { exit !found }' \
         "$out/System.map" > "$evidence/rpmh-apss-symbol.txt"
     collect_module_evidence "$out/drivers/ufs/host/ufs-qcom.ko" ufs-host \
@@ -224,5 +225,8 @@ if [[ $variant == onyx-ufs-phy ]]; then
     test "${proxy_vermagic%% *}" = "$release"
     cp "$proxy" "$evidence/"
     hash_files+=(proxy-consumer.ko)
+fi
+if [[ $variant == onyx-storage-integrated ]]; then
+    python3 "$script_dir/../onyx/collect-storage-modules.py" "$out" "$evidence"
 fi
 (cd "$evidence" && sha256sum "${hash_files[@]}" > SHA256SUMS)
