@@ -98,7 +98,10 @@ if [[ $variant == qcom-qsmmu-diag || $variant == onyx-storage-integrated ]]; the
 fi
 if [[ $variant == onyx-storage-integrated ]]; then
     "${config[@]}" --disable QCOM_TZMEM_MODE_GENERIC --enable QCOM_TZMEM_MODE_SHMBRIDGE \
-        --enable BLK_INLINE_ENCRYPTION --enable SCSI_UFS_CRYPTO
+        --enable BLK_INLINE_ENCRYPTION --enable SCSI_UFS_CRYPTO \
+        --enable SPMI --enable HWSPINLOCK \
+        --module SPMI_MSM_PMIC_ARB --module MFD_SPMI_PMIC --module QCOM_PDC \
+        --module HWSPINLOCK_QCOM --module QCOM_SMEM
 fi
 "${gki_make[@]}" olddefconfig
 cp "$out/.config" "$evidence/kernel.config"
@@ -165,6 +168,12 @@ if [[ $variant == onyx-storage-integrated ]]; then
     require_config -Fx 'CONFIG_QCOM_TZMEM_MODE_SHMBRIDGE=y'
     require_config -Fx 'CONFIG_BLK_INLINE_ENCRYPTION=y'
     require_config -Fx 'CONFIG_SCSI_UFS_CRYPTO=y'
+    for option in SPMI HWSPINLOCK; do
+        require_config -Fx "CONFIG_$option=y"
+    done
+    for option in SPMI_MSM_PMIC_ARB MFD_SPMI_PMIC QCOM_PDC HWSPINLOCK_QCOM QCOM_SMEM; do
+        require_config -Fx "CONFIG_$option=m"
+    done
 fi
 "${gki_make[@]}" -j"${JOBS:-4}" "${build_targets[@]}"
 if [[ $variant == onyx-storage-integrated ]]; then
