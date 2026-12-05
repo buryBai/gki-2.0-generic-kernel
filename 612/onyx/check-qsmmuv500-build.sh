@@ -21,7 +21,8 @@ done < "$manifest"
     # Use the private DMA interface paired with the ACK IOMMU core being built.
     cp -- "$src/drivers/iommu/dma-iommu.h" drivers/iommu/dma-iommu.h
     sha256sum drivers/iommu/dma-iommu.h > "$evidence/qsmmu-ack-dma-header.txt"
-    for patch_file in qsmmuv500-platform-remove-6.12.patch qcom-pgtable-alloc-scm-6.12.patch qcom-pgtable-arm-6.12.patch; do
+    for patch_file in qsmmuv500-platform-remove-6.12.patch qsmmuv500-adreno-priv-6.12.patch \
+        qcom-pgtable-alloc-scm-6.12.patch qcom-pgtable-arm-6.12.patch; do
         git apply --check --whitespace=error-all "$script_dir/$patch_file"
         git apply --whitespace=error-all "$script_dir/$patch_file"
     done

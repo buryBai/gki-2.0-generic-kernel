@@ -29,7 +29,7 @@ diff --git a/drivers/clk/qcom/gcc-tuna.c b/drivers/clk/qcom/gcc-tuna.c
 new file mode 100644
 --- /dev/null
 +++ b/drivers/clk/qcom/gcc-tuna.c
-@@ -0,0 +1,3028 @@
+@@ -0,0 +1,3029 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Copyright (c) 2024-2025, Qualcomm Innovation Center, Inc. All rights reserved.
@@ -42,6 +42,7 @@ new file mode 100644
 +#include <linux/module.h>
 +#include <linux/of_device.h>
 +#include <linux/of.h>
++#include <linux/platform_device.h>
 +#include <linux/regmap.h>
 +
 +#include <dt-bindings/clock/qcom,gcc-tuna.h>
