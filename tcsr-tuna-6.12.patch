@@ -1,0 +1,178 @@
+diff --git a/drivers/clk/qcom/Kconfig b/drivers/clk/qcom/Kconfig
+--- a/drivers/clk/qcom/Kconfig
++++ b/drivers/clk/qcom/Kconfig
+@@ -1180,6 +1180,13 @@
+ 	  Support for the TCSR clock controller on SM8550 devices.
+ 	  Say Y if you want to use peripheral devices such as SD/UFS.
+ 
++config SM_TCSRCC_TUNA
++	tristate "Tuna TCSR Clock Controller"
++	depends on ARM64 || COMPILE_TEST
++	help
++	  Support for the reference clock gates on Qualcomm Tuna devices,
++	  including the UFS PHY reference clock.
++
+ config SM_TCSRCC_8650
+ 	tristate "SM8650 TCSR Clock Controller"
+ 	depends on ARM64 || COMPILE_TEST
+diff --git a/drivers/clk/qcom/Makefile b/drivers/clk/qcom/Makefile
+--- a/drivers/clk/qcom/Makefile
++++ b/drivers/clk/qcom/Makefile
+@@ -149,6 +149,7 @@
+ obj-$(CONFIG_SM_GPUCC_8650) += gpucc-sm8650.o
+ obj-$(CONFIG_SM_TCSRCC_8550) += tcsrcc-sm8550.o
+ obj-$(CONFIG_SM_TCSRCC_8650) += tcsrcc-sm8650.o
++obj-$(CONFIG_SM_TCSRCC_TUNA) += tcsrcc-tuna.o
+ obj-$(CONFIG_SM_VIDEOCC_7150) += videocc-sm7150.o
+ obj-$(CONFIG_SM_VIDEOCC_8150) += videocc-sm8150.o
+ obj-$(CONFIG_SM_VIDEOCC_8250) += videocc-sm8250.o
+diff --git a/drivers/clk/qcom/tcsrcc-tuna.c b/drivers/clk/qcom/tcsrcc-tuna.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/clk/qcom/tcsrcc-tuna.c
+@@ -0,0 +1,123 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Copyright (c) 2024, Qualcomm Innovation Center, Inc. All rights reserved.
++ */
++
++#include <linux/clk-provider.h>
++#include <linux/mod_devicetable.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++
++#include <dt-bindings/clock/qcom,tcsrcc-sun.h>
++
++#include "clk-branch.h"
++#include "clk-regmap.h"
++#include "common.h"
++
++static struct clk_branch tcsr_pcie_0_clkref_en = {
++	.halt_reg = 0x0,
++	.halt_check = BRANCH_HALT_DELAY,
++	.clkr = {
++		.enable_reg = 0x0,
++		.enable_mask = BIT(0),
++		.hw.init = &(const struct clk_init_data) {
++			.name = "tcsr_pcie_0_clkref_en",
++			.ops = &clk_branch2_ops,
++		},
++	},
++};
++
++static struct clk_branch tcsr_ufs_clkref_en = {
++	.halt_reg = 0x8,
++	.halt_check = BRANCH_HALT_DELAY,
++	.clkr = {
++		.enable_reg = 0x8,
++		.enable_mask = BIT(0),
++		.hw.init = &(const struct clk_init_data) {
++			.name = "tcsr_ufs_clkref_en",
++			.ops = &clk_branch2_ops,
++		},
++	},
++};
++
++static struct clk_branch tcsr_usb2_clkref_en = {
++	.halt_reg = 0x4,
++	.halt_check = BRANCH_HALT_DELAY,
++	.clkr = {
++		.enable_reg = 0x4,
++		.enable_mask = BIT(0),
++		.hw.init = &(const struct clk_init_data) {
++			.name = "tcsr_usb2_clkref_en",
++			.ops = &clk_branch2_ops,
++		},
++	},
++};
++
++static struct clk_branch tcsr_usb3_clkref_en = {
++	.halt_reg = 0x10,
++	.halt_check = BRANCH_HALT_DELAY,
++	.clkr = {
++		.enable_reg = 0x10,
++		.enable_mask = BIT(0),
++		.hw.init = &(const struct clk_init_data) {
++			.name = "tcsr_usb3_clkref_en",
++			.ops = &clk_branch2_ops,
++		},
++	},
++};
++
++static struct clk_regmap *tcsr_cc_tuna_clocks[] = {
++	[TCSR_PCIE_0_CLKREF_EN] = &tcsr_pcie_0_clkref_en.clkr,
++	[TCSR_UFS_CLKREF_EN] = &tcsr_ufs_clkref_en.clkr,
++	[TCSR_USB2_CLKREF_EN] = &tcsr_usb2_clkref_en.clkr,
++	[TCSR_USB3_CLKREF_EN] = &tcsr_usb3_clkref_en.clkr,
++};
++
++static const struct regmap_config tcsr_cc_tuna_regmap_config = {
++	.reg_bits = 32,
++	.reg_stride = 4,
++	.val_bits = 32,
++	.max_register = 0x10,
++	.fast_io = true,
++};
++
++static const struct qcom_cc_desc tcsr_cc_tuna_desc = {
++	.config = &tcsr_cc_tuna_regmap_config,
++	.clks = tcsr_cc_tuna_clocks,
++	.num_clks = ARRAY_SIZE(tcsr_cc_tuna_clocks),
++};
++
++static const struct of_device_id tcsr_cc_tuna_match_table[] = {
++	{ .compatible = "qcom,tuna-tcsrcc" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, tcsr_cc_tuna_match_table);
++
++static int tcsr_cc_tuna_probe(struct platform_device *pdev)
++{
++	return qcom_cc_probe(pdev, &tcsr_cc_tuna_desc);
++}
++
++static struct platform_driver tcsr_cc_tuna_driver = {
++	.probe = tcsr_cc_tuna_probe,
++	.driver = {
++		.name = "tcsr_cc-tuna",
++		.of_match_table = tcsr_cc_tuna_match_table,
++	},
++};
++
++static int __init tcsr_cc_tuna_init(void)
++{
++	return platform_driver_register(&tcsr_cc_tuna_driver);
++}
++subsys_initcall(tcsr_cc_tuna_init);
++
++static void __exit tcsr_cc_tuna_exit(void)
++{
++	platform_driver_unregister(&tcsr_cc_tuna_driver);
++}
++module_exit(tcsr_cc_tuna_exit);
++
++MODULE_DESCRIPTION("QTI TCSR_CC TUNA Driver");
++MODULE_LICENSE("GPL");
+diff --git a/include/dt-bindings/clock/qcom,tcsrcc-sun.h b/include/dt-bindings/clock/qcom,tcsrcc-sun.h
+new file mode 100644
+--- /dev/null
++++ b/include/dt-bindings/clock/qcom,tcsrcc-sun.h
+@@ -0,0 +1,17 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * Copyright (c) 2023, 2024, Qualcomm Innovation Center, Inc. All rights reserved.
++ */
++
++#ifndef _DT_BINDINGS_CLK_QCOM_TCSR_CC_SUN_H
++#define _DT_BINDINGS_CLK_QCOM_TCSR_CC_SUN_H
++
++/* TCSR_CC clocks */
++#define TCSR_PCIE_0_CLKREF_EN					0
++#define TCSR_UFS_CLKREF_EN					1
++#define TCSR_USB2_CLKREF_EN					2
++#define TCSR_USB3_CLKREF_EN					3
++#define TCSR_PCIE_1_CLKREF_EN					4
++#define TCSR_HDMI_CLKREF_EN					5
++
++#endif

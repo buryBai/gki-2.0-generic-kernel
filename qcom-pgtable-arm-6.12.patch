@@ -1,0 +1,32 @@
+--- a/drivers/iommu/qcom-io-pgtable-arm.c
++++ b/drivers/iommu/qcom-io-pgtable-arm.c
+@@ -20,13 +20,19 @@
+ #include <linux/slab.h>
+ #include <linux/types.h>
+ #include <linux/dma-mapping.h>
+-#include <linux/qcom-iommu-util.h>
++#include <linux/scatterlist.h>
+ #include <linux/qcom-io-pgtable.h>
+ 
+ #include <asm/barrier.h>
+ #include "qcom-io-pgtable-alloc.h"
+ 
+ #include <linux/io-pgtable-arm.h>
++
++/* Match the Qualcomm utility fallback on ACK without these flags. */
++#ifndef IOMMU_SYS_CACHE
++#define IOMMU_SYS_CACHE		0
++#define IOMMU_SYS_CACHE_NWA		0
++#endif
+ 
+ #define ARM_LPAE_MAX_ADDR_BITS		52
+ #define ARM_LPAE_S2_MAX_CONCAT_PAGES	16
+@@ -1403,6 +1409,8 @@
+ 	.free	= arm_lpae_free_pgtable,
+ };
+ 
++int __init qcom_arm_lpae_do_selftests(void);
++
+ #ifdef CONFIG_IOMMU_IO_PGTABLE_LPAE_SELFTEST
+ 
+ static struct io_pgtable_cfg *cfg_cookie __initdata;

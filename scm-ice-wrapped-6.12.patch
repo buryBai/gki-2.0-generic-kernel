@@ -1,0 +1,133 @@
+--- a/drivers/firmware/qcom/qcom_scm.c
++++ b/drivers/firmware/qcom/qcom_scm.c
+@@ -1256,6 +1256,104 @@
+ }
+ EXPORT_SYMBOL_GPL(qcom_scm_ice_set_key);
+ 
++/* The wrapped-key ABI here targets the UFS crypto engine (CE 0). */
++bool qcom_scm_ice_wrapped_available(void)
++{
++	if (!qcom_scm_is_available())
++		return false;
++
++	return __qcom_scm_is_call_available(__scm->dev, QCOM_SCM_SVC_ES,
++					    QCOM_SCM_ES_CONFIG_SET_ICE_KEY_V2) > 0 &&
++	       __qcom_scm_is_call_available(__scm->dev, QCOM_SCM_SVC_ES,
++					    QCOM_SCM_ES_CLEAR_ICE_KEY) > 0 &&
++	       __qcom_scm_is_call_available(__scm->dev, QCOM_SCM_SVC_ES,
++					    QCOM_SCM_ES_DERIVE_RAW_SECRET) > 0;
++}
++EXPORT_SYMBOL_GPL(qcom_scm_ice_wrapped_available);
++
++int qcom_scm_ice_set_wrapped_key(u32 index, const u8 *key, size_t key_size)
++{
++	struct qcom_scm_desc desc = {
++		.svc = QCOM_SCM_SVC_ES,
++		.cmd = QCOM_SCM_ES_CONFIG_SET_ICE_KEY_V2,
++		.owner = ARM_SMCCC_OWNER_SIP,
++		.arginfo = QCOM_SCM_ARGS(6, QCOM_SCM_VAL, QCOM_SCM_RW,
++					 QCOM_SCM_VAL, QCOM_SCM_VAL,
++					 QCOM_SCM_VAL, QCOM_SCM_VAL),
++		/* The wrapped-key ABI sets cipher, data unit and CE to zero. */
++		.args = { index, 0, key_size, 0, 0, 0 },
++	};
++	int ret;
++
++	if (!key || !key_size)
++		return -EINVAL;
++
++	void *buf __free(qcom_tzmem) = qcom_tzmem_alloc(__scm->mempool,
++						      key_size, GFP_KERNEL);
++	if (!buf)
++		return -ENOMEM;
++
++	memcpy(buf, key, key_size);
++	desc.args[1] = qcom_tzmem_to_phys(buf);
++	ret = qcom_scm_call(__scm->dev, &desc, NULL);
++	memzero_explicit(buf, key_size);
++	return ret;
++}
++EXPORT_SYMBOL_GPL(qcom_scm_ice_set_wrapped_key);
++
++int qcom_scm_ice_clear_wrapped_key(u32 index)
++{
++	struct qcom_scm_desc desc = {
++		.svc = QCOM_SCM_SVC_ES,
++		.cmd = QCOM_SCM_ES_CLEAR_ICE_KEY,
++		.owner = ARM_SMCCC_OWNER_SIP,
++		.arginfo = QCOM_SCM_ARGS(2),
++		.args = { index, 0 },
++	};
++
++	return qcom_scm_call(__scm->dev, &desc, NULL);
++}
++EXPORT_SYMBOL_GPL(qcom_scm_ice_clear_wrapped_key);
++
++int qcom_scm_ice_derive_sw_secret(const u8 *key, size_t key_size,
++				 u8 *secret, size_t secret_size)
++{
++	struct qcom_scm_desc desc = {
++		.svc = QCOM_SCM_SVC_ES,
++		.cmd = QCOM_SCM_ES_DERIVE_RAW_SECRET,
++		.owner = ARM_SMCCC_OWNER_SIP,
++		.arginfo = QCOM_SCM_ARGS(4, QCOM_SCM_RW, QCOM_SCM_VAL,
++					 QCOM_SCM_RW, QCOM_SCM_VAL),
++		.args = { 0, key_size, 0, secret_size },
++	};
++	int ret;
++
++	if (!key || !key_size || !secret || !secret_size)
++		return -EINVAL;
++
++	void *key_buf __free(qcom_tzmem) = qcom_tzmem_alloc(__scm->mempool,
++							  key_size, GFP_KERNEL);
++	if (!key_buf)
++		return -ENOMEM;
++
++	void *secret_buf __free(qcom_tzmem) = qcom_tzmem_alloc(__scm->mempool,
++							     secret_size, GFP_KERNEL);
++	if (!secret_buf)
++		return -ENOMEM;
++
++	memcpy(key_buf, key, key_size);
++	memset(secret_buf, 0, secret_size);
++	desc.args[0] = qcom_tzmem_to_phys(key_buf);
++	desc.args[2] = qcom_tzmem_to_phys(secret_buf);
++	ret = qcom_scm_call(__scm->dev, &desc, NULL);
++	if (!ret)
++		memcpy(secret, secret_buf, secret_size);
++	memzero_explicit(secret_buf, secret_size);
++	memzero_explicit(key_buf, key_size);
++	return ret;
++}
++EXPORT_SYMBOL_GPL(qcom_scm_ice_derive_sw_secret);
++
+ /**
+  * qcom_scm_hdcp_available() - Check if secure environment supports HDCP.
+  *
+--- a/drivers/firmware/qcom/qcom_scm.h
++++ b/drivers/firmware/qcom/qcom_scm.h
+@@ -127,6 +127,9 @@
+ #define QCOM_SCM_SVC_ES			0x10	/* Enterprise Security */
+ #define QCOM_SCM_ES_INVALIDATE_ICE_KEY	0x03
+ #define QCOM_SCM_ES_CONFIG_SET_ICE_KEY	0x04
++#define QCOM_SCM_ES_CONFIG_SET_ICE_KEY_V2	0x05
++#define QCOM_SCM_ES_CLEAR_ICE_KEY		0x06
++#define QCOM_SCM_ES_DERIVE_RAW_SECRET		0x07
+ 
+ #define QCOM_SCM_SVC_HDCP		0x11
+ #define QCOM_SCM_HDCP_INVOKE		0x01
+--- a/include/linux/firmware/qcom/qcom_scm.h
++++ b/include/linux/firmware/qcom/qcom_scm.h
+@@ -100,6 +100,11 @@
+ int qcom_scm_ocmem_unlock(enum qcom_scm_ocmem_client id, u32 offset, u32 size);
+ 
+ bool qcom_scm_ice_available(void);
++bool qcom_scm_ice_wrapped_available(void);
++int qcom_scm_ice_set_wrapped_key(u32 index, const u8 *key, size_t key_size);
++int qcom_scm_ice_clear_wrapped_key(u32 index);
++int qcom_scm_ice_derive_sw_secret(const u8 *key, size_t key_size,
++				 u8 *secret, size_t secret_size);
+ int qcom_scm_ice_invalidate_key(u32 index);
+ int qcom_scm_ice_set_key(u32 index, const u8 *key, u32 key_size,
+ 			 enum qcom_scm_ice_cipher cipher, u32 data_unit_size);

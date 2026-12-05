@@ -1,0 +1,154 @@
+--- a/drivers/ufs/host/ufs-qcom.c
++++ b/drivers/ufs/host/ufs-qcom.c
+@@ -107,12 +107,110 @@
+ 	return container_of(rcd, struct ufs_qcom_host, rcdev);
+ }
+ 
++static bool ufs_qcom_requires_hwkm(struct device_node *np)
++{
++	return of_device_is_compatible(np, "qcom,ufshc") &&
++		of_property_read_bool(np, "qcom,ice-use-hwkm") &&
++		!of_property_read_bool(np, "qcom,ice-handle-clks") &&
++		of_property_match_string(np, "clock-names", "core_clk_ice") >= 0;
++}
++
+ #ifdef CONFIG_SCSI_UFS_CRYPTO
+ 
+ static inline int ufs_qcom_ice_enable(struct ufs_qcom_host *host)
+ {
+ 	if (host->hba->caps & UFSHCD_CAP_CRYPTO)
+ 		return qcom_ice_enable(host->ice);
++	return 0;
++}
++
++static int ufs_qcom_wrapped_program(struct blk_crypto_profile *profile,
++				    const struct blk_crypto_key *key,
++				    unsigned int slot)
++{
++	struct ufs_hba *hba = container_of(profile, struct ufs_hba, crypto_profile);
++	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
++	unsigned int unit = key->crypto_cfg.data_unit_size / 512;
++	int err;
++
++	if (key->crypto_cfg.key_type != BLK_CRYPTO_KEY_TYPE_HW_WRAPPED ||
++	    key->crypto_cfg.crypto_mode != BLK_ENCRYPTION_MODE_AES_256_XTS ||
++	    unit > 128)
++		return -EINVAL;
++
++	ufshcd_hold(hba);
++	err = qcom_ice_program_wrapped_key(host->ice, key->raw, key->size, unit,
++					   slot);
++	ufshcd_release(hba);
++	return err;
++}
++
++static int ufs_qcom_wrapped_evict(struct blk_crypto_profile *profile,
++				  const struct blk_crypto_key *key,
++				  unsigned int slot)
++{
++	struct ufs_hba *hba = container_of(profile, struct ufs_hba, crypto_profile);
++	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
++	int err;
++
++	/* The core's pre-HCE bulk eviction runs before HWKM is ready. */
++	if (!key)
++		return 0;
++
++	ufshcd_hold(hba);
++	err = qcom_ice_evict_wrapped_key(host->ice, slot);
++	ufshcd_release(hba);
++	return err;
++}
++
++static int ufs_qcom_wrapped_derive(struct blk_crypto_profile *profile,
++				   const u8 key[], size_t key_size,
++				   u8 secret[BLK_CRYPTO_SW_SECRET_SIZE])
++{
++	struct ufs_hba *hba = container_of(profile, struct ufs_hba, crypto_profile);
++	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
++
++	return qcom_ice_derive_sw_secret(host->ice, key, key_size, secret);
++}
++
++static const struct blk_crypto_ll_ops ufs_qcom_wrapped_ops = {
++	.keyslot_program = ufs_qcom_wrapped_program,
++	.keyslot_evict = ufs_qcom_wrapped_evict,
++	.derive_sw_secret = ufs_qcom_wrapped_derive,
++};
++
++static int ufs_qcom_init_wrapped_profile(struct ufs_hba *hba)
++{
++	union ufs_crypto_capabilities caps;
++	union ufs_crypto_cap_entry cap;
++	unsigned int modes = 0;
++	int i, err;
++
++	if (!(ufshcd_readl(hba, REG_CONTROLLER_CAPABILITIES) & MASK_CRYPTO_SUPPORT))
++		return -EOPNOTSUPP;
++
++	caps.reg_val = cpu_to_le32(ufshcd_readl(hba, REG_UFS_CCAP));
++	for (i = 0; i < caps.num_crypto_cap; i++) {
++		cap.reg_val = cpu_to_le32(ufshcd_readl(hba, REG_UFS_CRYPTOCAP +
++						     i * sizeof(__le32)));
++		if (cap.algorithm_id == UFS_CRYPTO_ALG_AES_XTS &&
++		    cap.key_size == UFS_CRYPTO_KEY_SIZE_256)
++			modes |= cap.sdus_mask * 512;
++	}
++	if (!modes)
++		return -EOPNOTSUPP;
++
++	err = devm_blk_crypto_profile_init(hba->dev, &hba->crypto_profile,
++					   caps.config_count + 1);
++	if (err)
++		return err;
++
++	hba->crypto_profile.ll_ops = ufs_qcom_wrapped_ops;
++	hba->crypto_profile.max_dun_bytes_supported = 8;
++	hba->crypto_profile.key_types_supported = BLK_CRYPTO_KEY_TYPE_HW_WRAPPED;
++	hba->crypto_profile.modes_supported[BLK_ENCRYPTION_MODE_AES_256_XTS] = modes;
++	hba->crypto_profile.dev = hba->dev;
++	hba->quirks |= UFSHCD_QUIRK_CUSTOM_CRYPTO_PROFILE;
+ 	return 0;
+ }
+ 
+@@ -121,8 +219,19 @@
+ 	struct ufs_hba *hba = host->hba;
+ 	struct device *dev = hba->dev;
+ 	struct qcom_ice *ice;
++	int err;
+ 
+ 	ice = devm_of_qcom_ice_get(dev);
++	if (ufs_qcom_requires_hwkm(dev->of_node)) {
++		if (IS_ERR(ice))
++			return PTR_ERR(ice);
++		if (!qcom_ice_wrapped_supported(ice))
++			return -EOPNOTSUPP;
++		err = ufs_qcom_init_wrapped_profile(hba);
++		if (err)
++			return err;
++	}
++
+ 	if (ice == ERR_PTR(-EOPNOTSUPP)) {
+ 		dev_warn(dev, "Disabling inline encryption support\n");
+ 		ice = NULL;
+@@ -187,6 +296,8 @@
+ 
+ static int ufs_qcom_ice_init(struct ufs_qcom_host *host)
+ {
++	if (ufs_qcom_requires_hwkm(host->hba->dev->of_node))
++		return -EOPNOTSUPP;
+ 	return 0;
+ }
+ 
+@@ -431,10 +542,7 @@
+ 	bool lane_clks_enabled;
+ 	int err;
+ 
+-	ice_before_hce = of_device_is_compatible(np, "qcom,ufshc") &&
+-		of_property_read_bool(np, "qcom,ice-use-hwkm") &&
+-		!of_property_read_bool(np, "qcom,ice-handle-clks") &&
+-		of_property_match_string(np, "clock-names", "core_clk_ice") >= 0;
++	ice_before_hce = ufs_qcom_requires_hwkm(np);
+ 
+ 	switch (status) {
+ 	case PRE_CHANGE:

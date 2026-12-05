@@ -1,0 +1,84 @@
+diff --git a/drivers/ufs/host/ufs-qcom.c b/drivers/ufs/host/ufs-qcom.c
+index caeb6bb27809002bd4e2684182ff4023974c1ee7..45d3949c810bc143812cdf5ce3047cb5ffd0893a 100644
+--- a/drivers/ufs/host/ufs-qcom.c
++++ b/drivers/ufs/host/ufs-qcom.c
+@@ -9,10 +9,12 @@
+ #include <linux/devfreq.h>
+ #include <linux/gpio/consumer.h>
+ #include <linux/interconnect.h>
++#include <linux/limits.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/phy/phy.h>
+ #include <linux/platform_device.h>
++#include <linux/regulator/consumer.h>
+ #include <linux/reset-controller.h>
+ #include <linux/time.h>
+ #include <linux/units.h>
+@@ -1034,6 +1036,46 @@
+ 	return 0;
+ }
+ 
++static void ufs_qcom_disable_extra_supply(void *data)
++{
++	struct regulator *supply = data;
++
++	regulator_disable(supply);
++	regulator_set_load(supply, 0);
++}
++
++static int ufs_qcom_enable_extra_supply(struct device *dev, const char *name,
++					const char *supply_prop, const char *load_prop)
++{
++	struct regulator *supply;
++	u32 load;
++	int ret;
++
++	if (!dev->of_node || !of_property_present(dev->of_node, supply_prop))
++		return 0;
++
++	ret = of_property_read_u32(dev->of_node, load_prop, &load);
++	if (ret || load > INT_MAX)
++		return dev_err_probe(dev, ret ?: -ERANGE, "invalid %s\n", load_prop);
++
++	/* An explicit DT supply must resolve to a real regulator. */
++	supply = devm_regulator_get_optional(dev, name);
++	if (IS_ERR(supply))
++		return dev_err_probe(dev, PTR_ERR(supply), "failed to get %s\n", name);
++
++	ret = regulator_set_load(supply, load);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to set %s load\n", name);
++
++	ret = regulator_enable(supply);
++	if (ret) {
++		regulator_set_load(supply, 0);
++		return dev_err_probe(dev, ret, "failed to enable %s\n", name);
++	}
++
++	return devm_add_action_or_reset(dev, ufs_qcom_disable_extra_supply, supply);
++}
++
+ /**
+  * ufs_qcom_init - bind phy with controller
+  * @hba: host controller instance
+@@ -1083,6 +1125,19 @@
+ 			goto out_variant_clear;
+ 		}
+ 	}
++
++	/* Keep these boot votes until removal while validating the Onyx link. */
++	err = ufs_qcom_enable_extra_supply(dev, "qcom,vddp-ref-clk",
++					   "qcom,vddp-ref-clk-supply",
++					   "qcom,vddp-ref-clk-max-microamp");
++	if (err)
++		goto out_variant_clear;
++
++	err = ufs_qcom_enable_extra_supply(dev, "qcom,vccq-parent",
++					   "qcom,vccq-parent-supply",
++					   "qcom,vccq-parent-max-microamp");
++	if (err)
++		goto out_variant_clear;
+ 
+ 	err = ufs_qcom_icc_init(host);
+ 	if (err)

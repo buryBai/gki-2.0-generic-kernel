@@ -1,0 +1,186 @@
+--- a/drivers/soc/qcom/ice.c
++++ b/drivers/soc/qcom/ice.c
+@@ -8,6 +8,7 @@
+  */
+ 
+ #include <linux/bitfield.h>
++#include <linux/blk-crypto.h>
+ #include <linux/cleanup.h>
+ #include <linux/clk.h>
+ #include <linux/delay.h>
+@@ -30,6 +31,13 @@
+ #define QCOM_ICE_REG_ADVANCED_CONTROL		0x1000
+ 
+ #define QCOM_ICE_REG_CONTROL                    0x0000
++#define QCOM_ICE_SLOT_CONFIG                    0x4040
++#define QCOM_ICE_SLOT_STRIDE                    0x80
++#define QCOM_ICE_SLOT_MAX                       255
++#define QCOM_ICE_SLOT_ENABLE                   BIT(31)
++#define QCOM_ICE_HWKM_IPCAT_VERSION             0x0000
++#define QCOM_ICE_HWKM_V2_0_0                   0x02000000
++#define QCOM_ICE_HWKM_V2_1_0                   0x02010000
+ #define QCOM_ICE_HWKM_OFFSET                    0x8000
+ #define QCOM_ICE_HWKM_TZ_KM_CTL                 0x1000
+ #define QCOM_ICE_HWKM_TZ_KM_STATUS              0x1004
+@@ -59,6 +67,7 @@
+ 
+ 	struct clk *core_clk;
+ 	unsigned int hwkm_version;
++	bool hwkm_ready;
+ };
+ 
+ static bool qcom_ice_check_supported(struct qcom_ice *ice)
+@@ -189,6 +198,7 @@
+ {
+ 	int err;
+ 
++	ice->hwkm_ready = false;
+ 	qcom_ice_low_power_mode_enable(ice);
+ 	qcom_ice_optimization_enable(ice);
+ 
+@@ -204,6 +214,7 @@
+ 		return err;
+ 
+ 	qcom_ice_hwkm_init(ice);
++	ice->hwkm_ready = true;
+ 	return 0;
+ }
+ EXPORT_SYMBOL_GPL(qcom_ice_enable);
+@@ -213,6 +224,7 @@
+ 	struct device *dev = ice->dev;
+ 	int err;
+ 
++	ice->hwkm_ready = false;
+ 	err = clk_prepare_enable(ice->core_clk);
+ 	if (err) {
+ 		dev_err(dev, "failed to enable core clock (%d)\n",
+@@ -226,8 +238,10 @@
+ 	}
+ 
+ 	err = qcom_ice_wait_bist_status(ice);
+-	if (!err && ice->hwkm_version)
++	if (!err && ice->hwkm_version) {
+ 		err = qcom_ice_hwkm_check_bist(ice);
++		ice->hwkm_ready = !err;
++	}
+ 
+ 	return err;
+ }
+@@ -235,6 +249,7 @@
+ 
+ int qcom_ice_suspend(struct qcom_ice *ice)
+ {
++	ice->hwkm_ready = false;
+ 	clk_disable_unprepare(ice->core_clk);
+ 
+ 	return 0;
+@@ -290,6 +305,84 @@
+ 	return qcom_scm_ice_invalidate_key(slot);
+ }
+ EXPORT_SYMBOL_GPL(qcom_ice_evict_key);
++
++bool qcom_ice_wrapped_supported(struct qcom_ice *ice)
++{
++	return ice && ice->hwkm_version;
++}
++EXPORT_SYMBOL_GPL(qcom_ice_wrapped_supported);
++
++static int qcom_ice_hwkm_slot(struct qcom_ice *ice, unsigned int slot)
++{
++	u32 version;
++
++	if (!qcom_ice_wrapped_supported(ice))
++		return -EOPNOTSUPP;
++	if (slot > QCOM_ICE_SLOT_MAX)
++		return -EINVAL;
++	if (!ice->hwkm_ready)
++		return -EAGAIN;
++	if (ice->hwkm_version == 1)
++		return slot;
++
++	version = qcom_ice_readl(ice, QCOM_ICE_HWKM_OFFSET +
++				      QCOM_ICE_HWKM_IPCAT_VERSION);
++	if (version >= QCOM_ICE_HWKM_V2_0_0 && version < QCOM_ICE_HWKM_V2_1_0)
++		return 2 * slot + 10;
++
++	return 2 * slot;
++}
++
++int qcom_ice_program_wrapped_key(struct qcom_ice *ice, const u8 *key,
++				 size_t key_size, u8 data_unit_size, unsigned int slot)
++{
++	int hwkm_slot, err;
++	u32 config, reg;
++
++	if (!key || !key_size || key_size > BLK_CRYPTO_MAX_HW_WRAPPED_KEY_SIZE ||
++	    !data_unit_size || (data_unit_size & (data_unit_size - 1)))
++		return -EINVAL;
++
++	hwkm_slot = qcom_ice_hwkm_slot(ice, slot);
++	if (hwkm_slot < 0)
++		return hwkm_slot;
++
++	reg = QCOM_ICE_SLOT_CONFIG + slot * QCOM_ICE_SLOT_STRIDE;
++	qcom_ice_writel(ice, 0, reg);
++	err = qcom_scm_ice_set_wrapped_key(hwkm_slot, key, key_size);
++	if (err)
++		return err;
++
++	/* The downstream ICE LUT uses the SCM cipher ID in bits [15:8]. */
++	config = QCOM_ICE_SLOT_ENABLE | (QCOM_SCM_ICE_CIPHER_AES_256_XTS << 8) |
++		 data_unit_size;
++	qcom_ice_writel(ice, config, reg);
++	return 0;
++}
++EXPORT_SYMBOL_GPL(qcom_ice_program_wrapped_key);
++
++int qcom_ice_evict_wrapped_key(struct qcom_ice *ice, unsigned int slot)
++{
++	int hwkm_slot = qcom_ice_hwkm_slot(ice, slot);
++
++	if (hwkm_slot < 0)
++		return hwkm_slot;
++	return qcom_scm_ice_clear_wrapped_key(hwkm_slot);
++}
++EXPORT_SYMBOL_GPL(qcom_ice_evict_wrapped_key);
++
++int qcom_ice_derive_sw_secret(struct qcom_ice *ice, const u8 *key,
++			     size_t key_size, u8 *secret)
++{
++	if (!qcom_ice_wrapped_supported(ice))
++		return -EOPNOTSUPP;
++	if (!key || !key_size || key_size > BLK_CRYPTO_MAX_HW_WRAPPED_KEY_SIZE || !secret)
++		return -EINVAL;
++
++	return qcom_scm_ice_derive_sw_secret(key, key_size, secret,
++					    BLK_CRYPTO_SW_SECRET_SIZE);
++}
++EXPORT_SYMBOL_GPL(qcom_ice_derive_sw_secret);
+ 
+ static struct qcom_ice *qcom_ice_create(struct device *dev,
+ 					void __iomem *base,
+@@ -345,6 +438,9 @@
+ 			engine->hwkm_version = 1;
+ 		else
+ 			return ERR_PTR(-EOPNOTSUPP);
++
++		if (!qcom_scm_ice_wrapped_available())
++			return ERR_PTR(-EOPNOTSUPP);
+ 	}
+ 
+ 	dev_dbg(dev, "Registered Qualcomm Inline Crypto Engine\n");
+--- a/include/soc/qcom/ice.h
++++ b/include/soc/qcom/ice.h
+@@ -33,6 +33,12 @@
+ 			 const u8 crypto_key[], u8 data_unit_size,
+ 			 int slot);
+ int qcom_ice_evict_key(struct qcom_ice *ice, int slot);
++bool qcom_ice_wrapped_supported(struct qcom_ice *ice);
++int qcom_ice_program_wrapped_key(struct qcom_ice *ice, const u8 *key,
++				 size_t key_size, u8 data_unit_size, unsigned int slot);
++int qcom_ice_evict_wrapped_key(struct qcom_ice *ice, unsigned int slot);
++int qcom_ice_derive_sw_secret(struct qcom_ice *ice, const u8 *key,
++			     size_t key_size, u8 *secret);
+ struct qcom_ice *of_qcom_ice_get(struct device *dev);
+ struct qcom_ice *devm_of_qcom_ice_get(struct device *dev);
+ 

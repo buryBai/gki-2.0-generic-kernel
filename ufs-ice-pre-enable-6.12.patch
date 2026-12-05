@@ -1,0 +1,67 @@
+--- a/drivers/ufs/host/ufs-qcom.c
++++ b/drivers/ufs/host/ufs-qcom.c
+@@ -107,10 +107,11 @@
+ 
+ #ifdef CONFIG_SCSI_UFS_CRYPTO
+ 
+-static inline void ufs_qcom_ice_enable(struct ufs_qcom_host *host)
++static inline int ufs_qcom_ice_enable(struct ufs_qcom_host *host)
+ {
+ 	if (host->hba->caps & UFSHCD_CAP_CRYPTO)
+-		qcom_ice_enable(host->ice);
++		return qcom_ice_enable(host->ice);
++	return 0;
+ }
+ 
+ static int ufs_qcom_ice_init(struct ufs_qcom_host *host)
+@@ -177,8 +178,9 @@
+ 
+ #define ufs_qcom_ice_program_key NULL
+ 
+-static inline void ufs_qcom_ice_enable(struct ufs_qcom_host *host)
+-{
++static inline int ufs_qcom_ice_enable(struct ufs_qcom_host *host)
++{
++	return 0;
+ }
+ 
+ static int ufs_qcom_ice_init(struct ufs_qcom_host *host)
+@@ -422,7 +424,15 @@
+ 				      enum ufs_notify_change_status status)
+ {
+ 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
++	struct device_node *np = hba->dev->of_node;
++	bool ice_before_hce;
++	bool lane_clks_enabled;
+ 	int err;
++
++	ice_before_hce = of_device_is_compatible(np, "qcom,ufshc") &&
++		of_property_read_bool(np, "qcom,ice-use-hwkm") &&
++		!of_property_read_bool(np, "qcom,ice-handle-clks") &&
++		of_property_match_string(np, "clock-names", "core_clk_ice") >= 0;
+ 
+ 	switch (status) {
+ 	case PRE_CHANGE:
+@@ -435,13 +445,21 @@
+ 		 * clocks, hence, enable the lane clocks only after PHY
+ 		 * is initialized.
+ 		 */
++		lane_clks_enabled = host->is_lane_clks_enabled;
+ 		err = ufs_qcom_enable_lane_clks(host);
++		if (err || !ice_before_hce)
++			break;
++
++		err = ufs_qcom_ice_enable(host);
++		if (err && !lane_clks_enabled)
++			ufs_qcom_disable_lane_clks(host);
+ 		break;
+ 	case POST_CHANGE:
+ 		/* check if UFS PHY moved from DISABLED to HIBERN8 */
+ 		err = ufs_qcom_check_hibern8(hba);
+ 		ufs_qcom_enable_hw_clk_gating(hba);
+-		ufs_qcom_ice_enable(host);
++		if (!ice_before_hce)
++			ufs_qcom_ice_enable(host);
+ 		break;
+ 	default:
+ 		dev_err(hba->dev, "%s: invalid status %d\n", __func__, status);

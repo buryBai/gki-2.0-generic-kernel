@@ -1,0 +1,40 @@
+--- a/drivers/iommu/qcom-io-pgtable-alloc.c
++++ b/drivers/iommu/qcom-io-pgtable-alloc.c
+@@ -4,13 +4,15 @@
+  * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+  */
+ 
++#include <linux/kref.h>
++#include <linux/mm.h>
+ #include <linux/module.h>
+ #include <linux/shrinker.h>
+ #include "qcom-io-pgtable-alloc.h"
+ #include <linux/slab.h>
++#include <linux/vmstat.h>
++#include <linux/xarray.h>
+ #include <linux/firmware/qcom/qcom_scm.h>
+-
+-#include <soc/qcom/secure_buffer.h>
+ 
+ struct io_pgtable_pool {
+ 	u32 vmid;
+@@ -31,8 +33,8 @@
+ static int io_pgtable_hyp_assign_page(u32 vmid, struct page *page)
+ {
+ 	struct qcom_scm_vmperm dst_vmids[] = {{QCOM_SCM_VMID_HLOS,
+-					       PERM_READ | PERM_WRITE},
+-					      {vmid, PERM_READ}};
++					       QCOM_SCM_PERM_READ | QCOM_SCM_PERM_WRITE},
++					      {vmid, QCOM_SCM_PERM_READ}};
+ 	u64 src_vmid_list = BIT(QCOM_SCM_VMID_HLOS);
+ 	phys_addr_t page_addr = page_to_phys(page);
+ 	int ret;
+@@ -50,7 +52,7 @@
+ static int io_pgtable_hyp_unassign_page(u32 vmid, struct page *page)
+ {
+ 	struct qcom_scm_vmperm dst_vmids[] = {{QCOM_SCM_VMID_HLOS,
+-					      PERM_READ | PERM_WRITE | PERM_EXEC}};
++					      QCOM_SCM_PERM_READ | QCOM_SCM_PERM_WRITE | QCOM_SCM_PERM_EXEC}};
+ 	u64 src_vmid_list = BIT(QCOM_SCM_VMID_HLOS) | BIT(vmid);
+ 	phys_addr_t page_addr = page_to_phys(page);
+ 	int ret;

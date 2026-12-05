@@ -1,0 +1,169 @@
+--- a/drivers/soc/qcom/ice.c
++++ b/drivers/soc/qcom/ice.c
+@@ -29,6 +29,16 @@
+ #define QCOM_ICE_REG_BIST_STATUS		0x0070
+ #define QCOM_ICE_REG_ADVANCED_CONTROL		0x1000
+ 
++#define QCOM_ICE_REG_CONTROL                    0x0000
++#define QCOM_ICE_HWKM_OFFSET                    0x8000
++#define QCOM_ICE_HWKM_TZ_KM_CTL                 0x1000
++#define QCOM_ICE_HWKM_TZ_KM_STATUS              0x1004
++#define QCOM_ICE_HWKM_BANK0_IRQ_STATUS          0x2008
++#define QCOM_ICE_HWKM_BANK0_BBAC_0              0x5000
++#define QCOM_ICE_HWKM_BANK0_BBAC_4              0x5010
++#define QCOM_ICE_HWKM_BIST_V1                   0x14007
++#define QCOM_ICE_HWKM_BIST_V2                   0x287
++
+ /* BIST ("built-in self-test") status flags */
+ #define QCOM_ICE_BIST_STATUS_MASK		GENMASK(31, 28)
+ 
+@@ -48,6 +58,7 @@
+ 	struct device_link *link;
+ 
+ 	struct clk *core_clk;
++	unsigned int hwkm_version;
+ };
+ 
+ static bool qcom_ice_check_supported(struct qcom_ice *ice)
+@@ -130,12 +141,70 @@
+ 	return err;
+ }
+ 
++static void qcom_ice_hwkm_standard_mode(struct qcom_ice *ice)
++{
++	u32 control;
++
++	if (ice->hwkm_version == 2) {
++		control = qcom_ice_readl(ice, QCOM_ICE_REG_CONTROL);
++		qcom_ice_writel(ice, control & ~BIT(0), QCOM_ICE_REG_CONTROL);
++	} else {
++		qcom_ice_writel(ice, 0x7,
++				QCOM_ICE_HWKM_OFFSET + QCOM_ICE_HWKM_TZ_KM_CTL);
++	}
++}
++
++static int qcom_ice_hwkm_check_bist(struct qcom_ice *ice)
++{
++	u32 expected = ice->hwkm_version == 1 ? QCOM_ICE_HWKM_BIST_V1 :
++						       QCOM_ICE_HWKM_BIST_V2;
++	u32 status;
++
++	status = qcom_ice_readl(ice,
++			      QCOM_ICE_HWKM_OFFSET + QCOM_ICE_HWKM_TZ_KM_STATUS);
++	if (status != expected) {
++		dev_err(ice->dev, "HWKM self-test status %#x, expected %#x\n",
++			status, expected);
++		return -EIO;
++	}
++
++	return 0;
++}
++
++static void qcom_ice_hwkm_init(struct qcom_ice *ice)
++{
++	u32 reg;
++
++	/* Program the downstream HWKM slave configuration. */
++	qcom_ice_writel(ice, 0x6,
++			QCOM_ICE_HWKM_OFFSET + QCOM_ICE_HWKM_TZ_KM_CTL);
++	for (reg = QCOM_ICE_HWKM_BANK0_BBAC_0;
++	     reg <= QCOM_ICE_HWKM_BANK0_BBAC_4; reg += sizeof(u32))
++		qcom_ice_writel(ice, 0xffffffff, QCOM_ICE_HWKM_OFFSET + reg);
++	qcom_ice_writel(ice, 0x8,
++			QCOM_ICE_HWKM_OFFSET + QCOM_ICE_HWKM_BANK0_IRQ_STATUS);
++}
++
+ int qcom_ice_enable(struct qcom_ice *ice)
+ {
++	int err;
++
+ 	qcom_ice_low_power_mode_enable(ice);
+ 	qcom_ice_optimization_enable(ice);
+ 
+-	return qcom_ice_wait_bist_status(ice);
++	if (ice->hwkm_version)
++		qcom_ice_hwkm_standard_mode(ice);
++
++	err = qcom_ice_wait_bist_status(ice);
++	if (err || !ice->hwkm_version)
++		return err;
++
++	err = qcom_ice_hwkm_check_bist(ice);
++	if (err)
++		return err;
++
++	qcom_ice_hwkm_init(ice);
++	return 0;
+ }
+ EXPORT_SYMBOL_GPL(qcom_ice_enable);
+ 
+@@ -151,7 +220,16 @@
+ 		return err;
+ 	}
+ 
+-	return qcom_ice_wait_bist_status(ice);
++	if (ice->hwkm_version) {
++		qcom_ice_hwkm_standard_mode(ice);
++		qcom_ice_hwkm_init(ice);
++	}
++
++	err = qcom_ice_wait_bist_status(ice);
++	if (!err && ice->hwkm_version)
++		err = qcom_ice_hwkm_check_bist(ice);
++
++	return err;
+ }
+ EXPORT_SYMBOL_GPL(qcom_ice_resume);
+ 
+@@ -176,6 +254,9 @@
+ 	int i;
+ 	int err;
+ 
++	if (ice->hwkm_version)
++		return -EOPNOTSUPP;
++
+ 	/* Only AES-256-XTS has been tested so far. */
+ 	if (algorithm_id != QCOM_ICE_CRYPTO_ALG_AES_XTS ||
+ 	    key_size != QCOM_ICE_CRYPTO_KEY_SIZE_256) {
+@@ -203,6 +284,9 @@
+ 
+ int qcom_ice_evict_key(struct qcom_ice *ice, int slot)
+ {
++	if (ice->hwkm_version)
++		return -EOPNOTSUPP;
++
+ 	return qcom_scm_ice_invalidate_key(slot);
+ }
+ EXPORT_SYMBOL_GPL(qcom_ice_evict_key);
+@@ -249,6 +333,20 @@
+ 	if (!qcom_ice_check_supported(engine))
+ 		return ERR_PTR(-EOPNOTSUPP);
+ 
++	if (host_managed_clk) {
++		u32 version = qcom_ice_readl(engine, QCOM_ICE_REG_VERSION);
++		u32 major = FIELD_GET(GENMASK(31, 24), version);
++		u32 minor = FIELD_GET(GENMASK(23, 16), version);
++		u32 step = FIELD_GET(GENMASK(15, 0), version);
++
++		if (major == 4 || (major == 3 && minor == 2 && step >= 1))
++			engine->hwkm_version = 2;
++		else if (major == 3 && minor == 2)
++			engine->hwkm_version = 1;
++		else
++			return ERR_PTR(-EOPNOTSUPP);
++	}
++
+ 	dev_dbg(dev, "Registered Qualcomm Inline Crypto Engine\n");
+ 
+ 	return engine;
+@@ -297,6 +395,10 @@
+ 			!of_property_read_bool(np, "qcom,ice-handle-clks") &&
+ 			of_property_match_string(np, "clock-names",
+ 						 "core_clk_ice") >= 0;
++		if (host_managed_clk && resource_size(res) < QCOM_ICE_HWKM_OFFSET +
++		    QCOM_ICE_HWKM_BANK0_BBAC_4 + sizeof(u32))
++			return ERR_PTR(-EINVAL);
++
+ 		return qcom_ice_create(dev, base, host_managed_clk);
+ 	}
+ 

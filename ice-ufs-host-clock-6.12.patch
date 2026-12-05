@@ -1,0 +1,93 @@
+--- a/drivers/soc/qcom/ice.c
++++ b/drivers/soc/qcom/ice.c
+@@ -208,7 +208,8 @@
+ EXPORT_SYMBOL_GPL(qcom_ice_evict_key);
+ 
+ static struct qcom_ice *qcom_ice_create(struct device *dev,
+-					void __iomem *base)
++					void __iomem *base,
++					bool host_managed_clk)
+ {
+ 	struct qcom_ice *engine;
+ 
+@@ -227,20 +228,23 @@
+ 	engine->dev = dev;
+ 	engine->base = base;
+ 
+-	/*
+-	 * Legacy DT binding uses different clk names for each consumer,
+-	 * so lets try those first. If none of those are a match, it means
+-	 * the we only have one clock and it is part of the dedicated DT node.
+-	 * Also, enable the clock before we check what HW version the driver
+-	 * supports.
+-	 */
+-	engine->core_clk = devm_clk_get_optional_enabled(dev, "ice_core_clk");
+-	if (!engine->core_clk)
+-		engine->core_clk = devm_clk_get_optional_enabled(dev, "ice");
+-	if (!engine->core_clk)
+-		engine->core_clk = devm_clk_get_enabled(dev, NULL);
+-	if (IS_ERR(engine->core_clk))
+-		return ERR_CAST(engine->core_clk);
++	/* UFS has already enabled its host-managed ICE clock. */
++	if (!host_managed_clk) {
++		/*
++		 * Legacy DT binding uses different clk names for each consumer,
++		 * so lets try those first. If none of those are a match, it means
++		 * we only have one clock and it is part of the dedicated DT node.
++		 * Also, enable the clock before we check what HW version the driver
++		 * supports.
++		 */
++		engine->core_clk = devm_clk_get_optional_enabled(dev, "ice_core_clk");
++		if (!engine->core_clk)
++			engine->core_clk = devm_clk_get_optional_enabled(dev, "ice");
++		if (!engine->core_clk)
++			engine->core_clk = devm_clk_get_enabled(dev, NULL);
++		if (IS_ERR(engine->core_clk))
++			return ERR_CAST(engine->core_clk);
++	}
+ 
+ 	if (!qcom_ice_check_supported(engine))
+ 		return ERR_PTR(-EOPNOTSUPP);
+@@ -268,10 +272,12 @@
+ 	struct platform_device *pdev = to_platform_device(dev);
+ 	struct qcom_ice *ice;
+ 	struct resource *res;
++	struct device_node *np;
+ 	void __iomem *base;
+ 
+ 	if (!dev || !dev->of_node)
+ 		return ERR_PTR(-ENODEV);
++	np = dev->of_node;
+ 
+ 	/*
+ 	 * In order to support legacy style devicetree bindings, we need
+@@ -280,12 +286,18 @@
+ 	 */
+ 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "ice");
+ 	if (res) {
++		bool host_managed_clk;
++
+ 		base = devm_ioremap_resource(&pdev->dev, res);
+ 		if (IS_ERR(base))
+ 			return ERR_CAST(base);
+ 
+-		/* create ICE instance using consumer dev */
+-		return qcom_ice_create(&pdev->dev, base);
++		host_managed_clk = of_device_is_compatible(np, "qcom,ufshc") &&
++			of_property_read_bool(np, "qcom,ice-use-hwkm") &&
++			!of_property_read_bool(np, "qcom,ice-handle-clks") &&
++			of_property_match_string(np, "clock-names",
++						 "core_clk_ice") >= 0;
++		return qcom_ice_create(dev, base, host_managed_clk);
+ 	}
+ 
+ 	/*
+@@ -383,7 +395,7 @@
+ 		return PTR_ERR(base);
+ 	}
+ 
+-	engine = qcom_ice_create(&pdev->dev, base);
++	engine = qcom_ice_create(&pdev->dev, base, false);
+ 	if (IS_ERR(engine))
+ 		return PTR_ERR(engine);
+ 
