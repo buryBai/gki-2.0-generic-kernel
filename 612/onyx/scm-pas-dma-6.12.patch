@@ -1,0 +1,134 @@
+--- a/drivers/firmware/qcom/qcom_scm.c
++++ b/drivers/firmware/qcom/qcom_scm.c
+@@ -559,7 +559,7 @@
+ }
+ 
+ /**
+- * qcom_scm_pas_init_image() - Initialize peripheral authentication service
++ * __qcom_scm_pas_init_image() - Initialize peripheral authentication service
+  *			       state machine for a given peripheral, using the
+  *			       metadata
+  * @peripheral: peripheral id
+@@ -568,16 +568,19 @@
+  *		and the rest of the firmware
+  * @size:	size of the metadata
+  * @ctx:	optional metadata context
++ * @dma_dev:	optional caller-owned DMA device
+  *
+  * Return: 0 on success.
+  *
+  * Upon successful return, the PAS metadata context (@ctx) will be used to
+  * track the metadata allocation, this needs to be released by invoking
+- * qcom_scm_pas_metadata_release() by the caller.
+- */
+-int qcom_scm_pas_init_image(u32 peripheral, const void *metadata, size_t size,
+-			    struct qcom_scm_pas_metadata *ctx)
+-{
++ * the matching metadata release function by the caller.
++ */
++static int __qcom_scm_pas_init_image(u32 peripheral, const void *metadata,
++				     size_t size, struct qcom_scm_pas_metadata *ctx,
++				     struct device *dma_dev)
++{
++	struct device *alloc_dev = dma_dev ?: __scm->dev;
+ 	dma_addr_t mdata_phys;
+ 	void *mdata_buf;
+ 	int ret;
+@@ -602,7 +605,7 @@
+ 	 * If we pass a buffer that is already part of an SHM Bridge to this
+ 	 * call, it will fail.
+ 	 */
+-	mdata_buf = dma_alloc_coherent(__scm->dev, size, &mdata_phys,
++	mdata_buf = dma_alloc_coherent(alloc_dev, size, &mdata_phys,
+ 				       GFP_KERNEL);
+ 	if (!mdata_buf)
+ 		return -ENOMEM;
+@@ -626,8 +629,11 @@
+ 	qcom_scm_clk_disable();
+ 
+ out:
+-	if (ret < 0 || !ctx) {
+-		dma_free_coherent(__scm->dev, size, mdata_buf, mdata_phys);
++	/* Keep the established context handling for legacy callers. */
++	if (dma_dev && !ret)
++		ret = res.result[0];
++	if (ret < 0 || (dma_dev && ret) || !ctx) {
++		dma_free_coherent(alloc_dev, size, mdata_buf, mdata_phys);
+ 	} else if (ctx) {
+ 		ctx->ptr = mdata_buf;
+ 		ctx->phys = mdata_phys;
+@@ -636,24 +642,51 @@
+ 
+ 	return ret ? : res.result[0];
+ }
++
++int qcom_scm_pas_init_image(u32 peripheral, const void *metadata, size_t size,
++			    struct qcom_scm_pas_metadata *ctx)
++{
++	return __qcom_scm_pas_init_image(peripheral, metadata, size, ctx, NULL);
++}
+ EXPORT_SYMBOL_GPL(qcom_scm_pas_init_image);
+ 
+-/**
+- * qcom_scm_pas_metadata_release() - release metadata context
+- * @ctx:	metadata context
+- */
+-void qcom_scm_pas_metadata_release(struct qcom_scm_pas_metadata *ctx)
+-{
+-	if (!ctx->ptr)
++int qcom_scm_pas_init_image_dma(u32 peripheral, const void *metadata, size_t size,
++			       struct qcom_scm_pas_metadata *ctx, struct device *dma_dev)
++{
++	if (!dma_dev || !metadata || !size || (ctx && ctx->ptr))
++		return -EINVAL;
++
++	return __qcom_scm_pas_init_image(peripheral, metadata, size, ctx, dma_dev);
++}
++EXPORT_SYMBOL_GPL(qcom_scm_pas_init_image_dma);
++
++static void __qcom_scm_pas_metadata_release(struct qcom_scm_pas_metadata *ctx,
++					    struct device *dma_dev)
++{
++	if (!ctx || !ctx->ptr)
+ 		return;
+ 
+-	dma_free_coherent(__scm->dev, ctx->size, ctx->ptr, ctx->phys);
++	dma_free_coherent(dma_dev ?: __scm->dev, ctx->size, ctx->ptr, ctx->phys);
+ 
+ 	ctx->ptr = NULL;
+ 	ctx->phys = 0;
+ 	ctx->size = 0;
+ }
++
++void qcom_scm_pas_metadata_release(struct qcom_scm_pas_metadata *ctx)
++{
++	__qcom_scm_pas_metadata_release(ctx, NULL);
++}
+ EXPORT_SYMBOL_GPL(qcom_scm_pas_metadata_release);
++
++void qcom_scm_pas_metadata_release_dma(struct qcom_scm_pas_metadata *ctx,
++				       struct device *dma_dev)
++{
++	if (WARN_ON_ONCE(!dma_dev))
++		return;
++	__qcom_scm_pas_metadata_release(ctx, dma_dev);
++}
++EXPORT_SYMBOL_GPL(qcom_scm_pas_metadata_release_dma);
+ 
+ /**
+  * qcom_scm_pas_mem_setup() - Prepare the memory related to a given peripheral
+--- a/include/linux/firmware/qcom/qcom_scm.h
++++ b/include/linux/firmware/qcom/qcom_scm.h
+@@ -75,6 +75,12 @@
+ int qcom_scm_pas_init_image(u32 peripheral, const void *metadata, size_t size,
+ 			    struct qcom_scm_pas_metadata *ctx);
+ void qcom_scm_pas_metadata_release(struct qcom_scm_pas_metadata *ctx);
++/* Use the same DMA device for allocation and release. */
++struct device;
++int qcom_scm_pas_init_image_dma(u32 peripheral, const void *metadata, size_t size,
++			       struct qcom_scm_pas_metadata *ctx, struct device *dma_dev);
++void qcom_scm_pas_metadata_release_dma(struct qcom_scm_pas_metadata *ctx,
++				       struct device *dma_dev);
+ int qcom_scm_pas_mem_setup(u32 peripheral, phys_addr_t addr, phys_addr_t size);
+ int qcom_scm_pas_auth_and_reset(u32 peripheral);
+ int qcom_scm_pas_shutdown(u32 peripheral);

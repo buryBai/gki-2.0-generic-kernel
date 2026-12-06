@@ -1,0 +1,97 @@
+stock_path	load_order	ack_makefile	ack_module	config	status
+kernel/arch/arm64/geniezone/gzvm.ko	1	arch/arm64/geniezone/Makefile	arch/arm64/geniezone/gzvm.ko	CONFIG_MTK_GZVM	explicit-target
+kernel/kernel/kheaders.ko	2	kernel/Makefile	kernel/kheaders.ko	CONFIG_IKHEADERS	explicit-target
+kernel/mm/zsmalloc.ko	3	mm/Makefile	mm/zsmalloc.ko	CONFIG_ZSMALLOC	explicit-target
+kernel/lib/crypto/libarc4.ko	4	lib/crypto/Makefile	lib/crypto/libarc4.ko	CONFIG_CRYPTO_LIB_ARC4	explicit-target
+kernel/drivers/virtio/virtio_pci_modern_dev.ko	5	drivers/virtio/Makefile	drivers/virtio/virtio_pci_modern_dev.ko	CONFIG_VIRTIO_PCI_LIB	explicit-target
+kernel/drivers/virtio/virtio_pci_legacy_dev.ko	6	drivers/virtio/Makefile	drivers/virtio/virtio_pci_legacy_dev.ko	CONFIG_VIRTIO_PCI_LIB_LEGACY	explicit-target
+kernel/drivers/virtio/virtio_pci.ko	7	drivers/virtio/Makefile	drivers/virtio/virtio_pci.ko	CONFIG_VIRTIO_PCI	explicit-target
+kernel/drivers/virtio/virtio_balloon.ko	8	drivers/virtio/Makefile	drivers/virtio/virtio_balloon.ko	CONFIG_VIRTIO_BALLOON	explicit-target
+kernel/drivers/char/hw_random/cctrng.ko	9	drivers/char/hw_random/Makefile	drivers/char/hw_random/cctrng.ko	CONFIG_HW_RANDOM_CCTRNG	explicit-target
+kernel/drivers/char/virtio_console.ko	10	drivers/char/Makefile	drivers/char/virtio_console.ko	CONFIG_VIRTIO_CONSOLE	explicit-target
+kernel/drivers/block/virtio_blk.ko	11	drivers/block/Makefile	drivers/block/virtio_blk.ko	CONFIG_VIRTIO_BLK	explicit-target
+kernel/drivers/block/zram/zram.ko	12	drivers/block/zram/Makefile	drivers/block/zram/zram.ko	CONFIG_ZRAM	explicit-target
+kernel/drivers/misc/open-dice.ko	13	drivers/misc/Makefile	drivers/misc/open-dice.ko	CONFIG_OPEN_DICE	explicit-target
+kernel/drivers/misc/vcpu_stall_detector.ko	14	drivers/misc/Makefile	drivers/misc/vcpu_stall_detector.ko	CONFIG_VCPU_STALL_DETECTOR	explicit-target
+kernel/drivers/net/macsec.ko	15	drivers/net/Makefile	drivers/net/macsec.ko	CONFIG_MACSEC	explicit-target
+kernel/drivers/net/mii.ko	16	drivers/net/Makefile	drivers/net/mii.ko	CONFIG_MII	explicit-target
+kernel/drivers/net/can/dev/can-dev.ko	17	drivers/net/can/dev/Makefile	drivers/net/can/dev/can-dev.ko	CONFIG_CAN_DEV	explicit-target
+kernel/drivers/net/can/vcan.ko	18	drivers/net/can/Makefile	drivers/net/can/vcan.ko	CONFIG_CAN_VCAN	explicit-target
+kernel/drivers/net/can/slcan/slcan.ko	19	drivers/net/can/slcan/Makefile	drivers/net/can/slcan/slcan.ko	CONFIG_CAN_SLCAN	explicit-target
+kernel/drivers/net/ppp/ppp_generic.ko	20	drivers/net/ppp/Makefile	drivers/net/ppp/ppp_generic.ko	CONFIG_PPP	explicit-target
+kernel/drivers/net/ppp/bsd_comp.ko	21	drivers/net/ppp/Makefile	drivers/net/ppp/bsd_comp.ko	CONFIG_PPP_BSDCOMP	explicit-target
+kernel/drivers/net/ppp/ppp_deflate.ko	22	drivers/net/ppp/Makefile	drivers/net/ppp/ppp_deflate.ko	CONFIG_PPP_DEFLATE	explicit-target
+kernel/drivers/net/ppp/ppp_mppe.ko	23	drivers/net/ppp/Makefile	drivers/net/ppp/ppp_mppe.ko	CONFIG_PPP_MPPE	explicit-target
+kernel/drivers/net/ppp/pppox.ko	24	drivers/net/ppp/Makefile	drivers/net/ppp/pppox.ko	CONFIG_PPPOE,CONFIG_PPPOL2TP,CONFIG_PPTP	explicit-target
+kernel/drivers/net/ppp/pptp.ko	25	drivers/net/ppp/Makefile	drivers/net/ppp/pptp.ko	CONFIG_PPTP	explicit-target
+kernel/drivers/net/slip/slhc.ko	26	drivers/net/slip/Makefile	drivers/net/slip/slhc.ko	CONFIG_SLHC	explicit-target
+kernel/drivers/net/wwan/wwan.ko	27	drivers/net/wwan/Makefile	drivers/net/wwan/wwan.ko	CONFIG_WWAN	explicit-target
+kernel/drivers/net/usb/rtl8150.ko	28	drivers/net/usb/Makefile	drivers/net/usb/rtl8150.ko	CONFIG_USB_RTL8150	explicit-target
+kernel/drivers/net/usb/r8152.ko	29	drivers/net/usb/Makefile	drivers/net/usb/r8152.ko	CONFIG_USB_RTL8152	explicit-target
+kernel/drivers/net/usb/asix.ko	30	drivers/net/usb/Makefile	drivers/net/usb/asix.ko	CONFIG_USB_NET_AX8817X	explicit-target
+kernel/drivers/net/usb/ax88179_178a.ko	31	drivers/net/usb/Makefile	drivers/net/usb/ax88179_178a.ko	CONFIG_USB_NET_AX88179_178A	explicit-target
+kernel/drivers/net/usb/cdc_ether.ko	32	drivers/net/usb/Makefile	drivers/net/usb/cdc_ether.ko	CONFIG_USB_NET_CDCETHER	explicit-target
+kernel/drivers/net/usb/cdc_eem.ko	33	drivers/net/usb/Makefile	drivers/net/usb/cdc_eem.ko	CONFIG_USB_NET_CDC_EEM	explicit-target
+kernel/drivers/net/usb/usbnet.ko	34	drivers/net/usb/Makefile	drivers/net/usb/usbnet.ko	CONFIG_USB_USBNET	explicit-target
+kernel/drivers/net/usb/cdc_ncm.ko	35	drivers/net/usb/Makefile	drivers/net/usb/cdc_ncm.ko	CONFIG_USB_NET_CDC_NCM	explicit-target
+kernel/drivers/net/usb/aqc111.ko	36	drivers/net/usb/Makefile	drivers/net/usb/aqc111.ko	CONFIG_USB_NET_AQC111	explicit-target
+kernel/drivers/net/usb/r8153_ecm.ko	37	drivers/net/usb/Makefile	drivers/net/usb/r8153_ecm.ko	CONFIG_USB_RTL8153_ECM	explicit-target
+kernel/drivers/usb/mon/usbmon.ko	38	drivers/usb/mon/Makefile	drivers/usb/mon/usbmon.ko	CONFIG_USB_MON	explicit-target
+kernel/drivers/usb/class/cdc-acm.ko	39	drivers/usb/class/Makefile	drivers/usb/class/cdc-acm.ko	CONFIG_USB_ACM	explicit-target
+kernel/drivers/usb/serial/usbserial.ko	40	drivers/usb/serial/Makefile	drivers/usb/serial/usbserial.ko	CONFIG_USB_SERIAL	explicit-target
+kernel/drivers/usb/serial/ftdi_sio.ko	41	drivers/usb/serial/Makefile	drivers/usb/serial/ftdi_sio.ko	CONFIG_USB_SERIAL_FTDI_SIO	explicit-target
+kernel/drivers/ptp/ptp.ko	42	drivers/ptp/Makefile	drivers/ptp/ptp.ko	CONFIG_PTP_1588_CLOCK	explicit-target
+kernel/drivers/ptp/ptp_kvm.ko	43	drivers/ptp/Makefile	drivers/ptp/ptp_kvm.ko	CONFIG_PTP_1588_CLOCK_KVM	explicit-target
+kernel/drivers/pps/pps_core.ko	44	drivers/pps/Makefile	drivers/pps/pps_core.ko	CONFIG_PPS	explicit-target
+kernel/drivers/bluetooth/hci_uart.ko	45	drivers/bluetooth/Makefile	drivers/bluetooth/hci_uart.ko	CONFIG_BT_HCIUART	explicit-target
+kernel/drivers/bluetooth/btsdio.ko	46	drivers/bluetooth/Makefile	drivers/bluetooth/btsdio.ko	CONFIG_BT_HCIBTSDIO	explicit-target
+kernel/drivers/bluetooth/btbcm.ko	47	drivers/bluetooth/Makefile	drivers/bluetooth/btbcm.ko	CONFIG_BT_BCM	explicit-target
+kernel/drivers/bluetooth/btqca.ko	48	drivers/bluetooth/Makefile	drivers/bluetooth/btqca.ko	CONFIG_BT_QCA	explicit-target
+kernel/net/8021q/8021q.ko	49	net/8021q/Makefile	net/8021q/8021q.ko	CONFIG_VLAN_8021Q	explicit-target
+kernel/net/vmw_vsock/vmw_vsock_virtio_transport.ko	50	net/vmw_vsock/Makefile	net/vmw_vsock/vmw_vsock_virtio_transport.ko	CONFIG_VIRTIO_VSOCKETS	explicit-target
+kernel/net/tls/tls.ko	51	net/tls/Makefile	net/tls/tls.ko	CONFIG_TLS	explicit-target
+kernel/net/can/can.ko	52	net/can/Makefile	net/can/can.ko	CONFIG_CAN	explicit-target
+kernel/net/can/can-raw.ko	53	net/can/Makefile	net/can/can-raw.ko	CONFIG_CAN_RAW	explicit-target
+kernel/net/can/can-bcm.ko	54	net/can/Makefile	net/can/can-bcm.ko	CONFIG_CAN_BCM	explicit-target
+kernel/net/can/can-gw.ko	55	net/can/Makefile	net/can/can-gw.ko	CONFIG_CAN_GW	explicit-target
+kernel/net/bluetooth/bluetooth.ko	56	net/bluetooth/Makefile	net/bluetooth/bluetooth.ko	CONFIG_BT	explicit-target
+kernel/net/bluetooth/rfcomm/rfcomm.ko	57	net/bluetooth/rfcomm/Makefile	net/bluetooth/rfcomm/rfcomm.ko	CONFIG_BT_RFCOMM	explicit-target
+kernel/net/bluetooth/hidp/hidp.ko	58	net/bluetooth/hidp/Makefile	net/bluetooth/hidp/hidp.ko	CONFIG_BT_HIDP	explicit-target
+kernel/net/l2tp/l2tp_core.ko	59	net/l2tp/Makefile	net/l2tp/l2tp_core.ko	CONFIG_L2TP	explicit-target
+kernel/net/l2tp/l2tp_ppp.ko	60	net/l2tp/Makefile	net/l2tp/l2tp_ppp.ko	CONFIG_L2TP,CONFIG_PPPOL2TP	conditional-target
+kernel/net/tipc/tipc.ko	61	net/tipc/Makefile	net/tipc/tipc.ko	CONFIG_TIPC	explicit-target
+kernel/net/tipc/diag.ko	62	net/tipc/Makefile	net/tipc/tipc_diag.ko	CONFIG_TIPC_DIAG	renamed-target
+kernel/net/rfkill/rfkill.ko	63	net/rfkill/Makefile	net/rfkill/rfkill.ko	CONFIG_RFKILL	explicit-target
+kernel/net/9p/9pnet.ko	64	net/9p/Makefile	net/9p/9pnet.ko	CONFIG_NET_9P	explicit-target
+kernel/net/9p/9pnet_fd.ko	65	net/9p/Makefile	net/9p/9pnet_fd.ko	CONFIG_NET_9P_FD	explicit-target
+kernel/net/6lowpan/6lowpan.ko	66	net/6lowpan/Makefile	net/6lowpan/6lowpan.ko	CONFIG_6LOWPAN	explicit-target
+kernel/net/6lowpan/nhc_dest.ko	67	net/6lowpan/Makefile	net/6lowpan/nhc_dest.ko	CONFIG_6LOWPAN_NHC_DEST	explicit-target
+kernel/net/6lowpan/nhc_fragment.ko	68	net/6lowpan/Makefile	net/6lowpan/nhc_fragment.ko	CONFIG_6LOWPAN_NHC_FRAGMENT	explicit-target
+kernel/net/6lowpan/nhc_hop.ko	69	net/6lowpan/Makefile	net/6lowpan/nhc_hop.ko	CONFIG_6LOWPAN_NHC_HOP	explicit-target
+kernel/net/6lowpan/nhc_ipv6.ko	70	net/6lowpan/Makefile	net/6lowpan/nhc_ipv6.ko	CONFIG_6LOWPAN_NHC_IPV6	explicit-target
+kernel/net/6lowpan/nhc_mobility.ko	71	net/6lowpan/Makefile	net/6lowpan/nhc_mobility.ko	CONFIG_6LOWPAN_NHC_MOBILITY	explicit-target
+kernel/net/6lowpan/nhc_routing.ko	72	net/6lowpan/Makefile	net/6lowpan/nhc_routing.ko	CONFIG_6LOWPAN_NHC_ROUTING	explicit-target
+kernel/net/6lowpan/nhc_udp.ko	73	net/6lowpan/Makefile	net/6lowpan/nhc_udp.ko	CONFIG_6LOWPAN_NHC_UDP	explicit-target
+kernel/net/ieee802154/6lowpan/ieee802154_6lowpan.ko	74	net/ieee802154/6lowpan/Makefile	net/ieee802154/6lowpan/ieee802154_6lowpan.ko	CONFIG_IEEE802154_6LOWPAN	explicit-target
+kernel/net/ieee802154/ieee802154.ko	75	net/ieee802154/Makefile	net/ieee802154/ieee802154.ko	CONFIG_IEEE802154	explicit-target
+kernel/net/ieee802154/ieee802154_socket.ko	76	net/ieee802154/Makefile	net/ieee802154/ieee802154_socket.ko	CONFIG_IEEE802154_SOCKET	explicit-target
+kernel/net/mac802154/mac802154.ko	77	net/mac802154/Makefile	net/mac802154/mac802154.ko	CONFIG_MAC802154	explicit-target
+kernel/net/nfc/nfc.ko	78	net/nfc/Makefile	net/nfc/nfc.ko	CONFIG_NFC	explicit-target
+kernel/drivers/base/regmap/regmap-kunit.ko		drivers/base/regmap/Makefile	drivers/base/regmap/regmap-kunit.ko	CONFIG_REGMAP_KUNIT	explicit-target
+kernel/drivers/base/regmap/regmap-ram.ko		drivers/base/regmap/Makefile	drivers/base/regmap/regmap-ram.ko	CONFIG_REGMAP_RAM	explicit-target
+kernel/drivers/base/regmap/regmap-raw-ram.ko		drivers/base/regmap/Makefile	drivers/base/regmap/regmap-raw-ram.ko	CONFIG_REGMAP_RAM	explicit-target
+kernel/drivers/clk/clk-gate_test.ko		drivers/clk/Makefile	drivers/clk/clk-gate_test.ko	CONFIG_CLK_GATE_KUNIT_TEST	explicit-target
+kernel/drivers/clk/clk_test.ko		drivers/clk/Makefile	drivers/clk/clk-test.ko	CONFIG_CLK_KUNIT_TEST	renamed-target
+kernel/drivers/hid/hid-uclogic-test.ko		drivers/hid/Makefile	drivers/hid/hid-uclogic-test.ko	CONFIG_HID_KUNIT_TEST	explicit-target
+kernel/drivers/iio/test/iio-test-format.ko		drivers/iio/test/Makefile	drivers/iio/test/iio-test-format.ko	CONFIG_IIO_FORMAT_KUNIT_TEST	explicit-target
+kernel/drivers/input/tests/input_test.ko		drivers/input/tests/Makefile	drivers/input/tests/input_test.ko	CONFIG_INPUT_KUNIT_TEST	explicit-target
+kernel/drivers/rtc/lib_test.ko		drivers/rtc/Makefile	drivers/rtc/lib_test.ko	CONFIG_RTC_LIB_KUNIT_TEST	explicit-target
+kernel/fs/ext4/ext4-inode-test.ko		fs/ext4/Makefile	fs/ext4/ext4-inode-test.ko	CONFIG_EXT4_KUNIT_TESTS	explicit-target
+kernel/fs/fat/fat_test.ko		fs/fat/Makefile	fs/fat/fat_test.ko	CONFIG_FAT_KUNIT_TEST	explicit-target
+kernel/kernel/time/time_test.ko		kernel/time/Makefile	kernel/time/time_test.ko	CONFIG_TIME_KUNIT_TEST	explicit-target
+kernel/lib/kunit/kunit-example-test.ko		lib/kunit/Makefile	lib/kunit/kunit-example-test.ko	CONFIG_KUNIT_EXAMPLE_TEST	explicit-target
+kernel/lib/kunit/kunit-test.ko		lib/kunit/Makefile	lib/kunit/kunit-test.ko	CONFIG_KUNIT_TEST	explicit-target
+kernel/lib/kunit/kunit.ko		lib/kunit/Makefile	lib/kunit/kunit.ko	CONFIG_KUNIT	explicit-target
+kernel/net/core/dev_addr_lists_test.ko		net/core/Makefile	net/core/dev_addr_lists_test.ko	CONFIG_NETDEV_ADDR_LIST_TEST	explicit-target
+kernel/sound/soc/soc-topology-test.ko		sound/soc/Makefile	sound/soc/soc-topology-test.ko	CONFIG_SND_SOC_TOPOLOGY_KUNIT_TEST	explicit-target
+kernel/sound/soc/soc-utils-test.ko		sound/soc/Makefile	sound/soc/soc-utils-test.ko	CONFIG_SND_SOC_UTILS_KUNIT_TEST	explicit-target

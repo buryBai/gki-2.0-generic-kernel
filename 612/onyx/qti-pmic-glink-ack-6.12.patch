@@ -1,0 +1,78 @@
+diff --git a/drivers/soc/qcom/qti_pmic_glink.c b/drivers/soc/qcom/qti_pmic_glink.c
+--- a/drivers/soc/qcom/qti_pmic_glink.c
++++ b/drivers/soc/qcom/qti_pmic_glink.c
+@@ -10,7 +10,6 @@
+ #include <linux/delay.h>
+ #include <linux/device.h>
+ #include <linux/idr.h>
+-#include <linux/ipc_logging.h>
+ #include <linux/list.h>
+ #include <linux/module.h>
+ #include <linux/of_platform.h>
+@@ -24,12 +23,9 @@
+ #include <linux/soc/qcom/pdr.h>
+ #include <linux/soc/qcom/qti_pmic_glink.h>
+ 
+-#define NUM_LOG_PAGES		10
+-
+ #define pmic_glink_dbg(pgdev, fmt, ...) \
+ 	do { \
+-		ipc_log_string(pgdev->ipc_log, fmt, ##__VA_ARGS__); \
+-		pr_debug(fmt, ##__VA_ARGS__); \
++		dev_dbg((pgdev)->dev, fmt, ##__VA_ARGS__); \
+ 	} while (0)
+ 
+ /**
+@@ -38,7 +34,6 @@
+  * @dev:		pmic_glink parent device for all child devices
+  * @debugfs_dir:	Debugfs directory handle
+  * @channel_name:	Glink channel name used by rpmsg device
+- * @ipc_log:		ipc logging handle
+  * @client_idr:		idr list for the clients
+  * @client_lock:	mutex lock when idr APIs are used on client_idr
+  * @rpdev_sem:		read-write semaphore to synchronize glink channel
+@@ -70,7 +65,6 @@
+ 	struct device		*dev;
+ 	struct dentry		*debugfs_dir;
+ 	const char		*channel_name;
+-	void			*ipc_log;
+ 	struct idr		client_idr;
+ 	struct mutex		client_lock;
+ 	struct srcu_struct	client_srcu;
+@@ -877,11 +871,6 @@
+ 	atomic_set(&pgdev->prev_state, QCOM_SSR_BEFORE_POWERUP);
+ 	atomic_set(&pgdev->pdr_state, SERVREG_SERVICE_STATE_UNINIT);
+ 
+-	pgdev->ipc_log = ipc_log_context_create(NUM_LOG_PAGES,
+-						pgdev->channel_name, 0);
+-	if (!pgdev->ipc_log)
+-		pr_warn("Error in creating ipc_log\n");
+-
+ 	if (pgdev->subsys_name) {
+ 		pgdev->ssr_nb.notifier_call = pmic_glink_ssr_notifier_cb;
+ 		pgdev->subsys_handle = qcom_register_ssr_notifier(
+@@ -934,7 +923,6 @@
+ 	if (pgdev->subsys_name)
+ 		qcom_unregister_ssr_notifier(pgdev->subsys_handle, &pgdev->ssr_nb);
+ error_subsys:
+-	ipc_log_context_destroy(pgdev->ipc_log);
+ 	idr_destroy(&pgdev->client_idr);
+ 	destroy_workqueue(pgdev->rx_wq);
+ 	cleanup_srcu_struct(&pgdev->client_srcu);
+@@ -963,7 +951,6 @@
+ 	device_init_wakeup(pgdev->dev, false);
+ 	idr_destroy(&pgdev->client_idr);
+ 	cleanup_srcu_struct(&pgdev->client_srcu);
+-	ipc_log_context_destroy(pgdev->ipc_log);
+ }
+ 
+ 
+@@ -975,7 +962,7 @@
+ 
+ static struct platform_driver pmic_glink_driver = {
+ 	.probe = pmic_glink_probe,
+-	.remove = pmic_glink_remove,
++	.remove_new = pmic_glink_remove,
+ 	.driver = {
+ 		.name = "pmic_glink",
+ 		.of_match_table = pmic_glink_of_match,

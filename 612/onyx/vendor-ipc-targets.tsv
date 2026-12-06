@@ -1,0 +1,13 @@
+stock_module	load_order	ack_module
+pdr_interface.ko	1	drivers/soc/qcom/pdr_interface.ko
+qmi_helpers.ko	2	drivers/soc/qcom/qmi_helpers.ko
+rproc_qcom_common.ko	3	drivers/remoteproc/qcom_common.ko
+qcom_q6v5.ko	4	drivers/remoteproc/qcom_q6v5.ko
+qcom_q6v5_pas.ko	5	drivers/remoteproc/qcom_q6v5_pas.ko
+qcom_sysmon.ko	6	drivers/remoteproc/qcom_sysmon.ko
+qcom_glink.ko	7	drivers/rpmsg/qcom_glink.ko
+qcom_glink_smem.ko	8	drivers/rpmsg/qcom_glink_smem.ko
+qcom_smd.ko	9	drivers/rpmsg/qcom_smd.ko
+qrtr-smd.ko	10	net/qrtr/qrtr-smd.ko
+qrtr-tun.ko	11	net/qrtr/qrtr-tun.ko
+qrtr-mhi.ko	12	net/qrtr/qrtr-mhi.ko

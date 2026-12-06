@@ -52,7 +52,11 @@ elif [[ $variant == onyx-* ]]; then
                   "$script_dir/../onyx/ice-hwkm-lifecycle-6.12.patch"
                   "$script_dir/../onyx/ice-hwkm-wrapped-ops-6.12.patch"
                   "$script_dir/../onyx/ufs-wrapped-profile-6.12.patch"
-                  "$script_dir/../onyx/ufs-shared-ice-alg3-6.12.patch")
+                  "$script_dir/../onyx/ufs-shared-ice-alg3-6.12.patch"
+                  "$script_dir/../onyx/remoteproc-tuna-pas-6.12.patch"
+                  "$script_dir/../onyx/scm-pas-dma-6.12.patch"
+                  "$script_dir/../onyx/mdt-pas-dma-6.12.patch"
+                  "$script_dir/../onyx/remoteproc-tuna-modem-6.12.patch")
     fi
 fi
 for patch in "${patches[@]}"; do
@@ -101,7 +105,11 @@ if [[ $variant == onyx-storage-integrated ]]; then
         --enable BLK_INLINE_ENCRYPTION --enable SCSI_UFS_CRYPTO \
         --enable SPMI --enable HWSPINLOCK \
         --module SPMI_MSM_PMIC_ARB --module MFD_SPMI_PMIC --module QCOM_PDC \
-        --module HWSPINLOCK_QCOM --module QCOM_SMEM
+        --module HWSPINLOCK_QCOM --module QCOM_SMEM \
+        --enable MAILBOX --enable REMOTEPROC --enable CMA --enable DMA_CMA \
+        --module RPMSG_QCOM_GLINK_SMEM --module RPMSG_QCOM_SMD \
+        --module QCOM_Q6V5_PAS --module QCOM_SYSMON --module QCOM_PMIC_GLINK \
+        --module QRTR --module QRTR_SMD --module QRTR_TUN --module MHI_BUS --module QRTR_MHI
 fi
 "${gki_make[@]}" olddefconfig
 cp "$out/.config" "$evidence/kernel.config"
@@ -168,10 +176,15 @@ if [[ $variant == onyx-storage-integrated ]]; then
     require_config -Fx 'CONFIG_QCOM_TZMEM_MODE_SHMBRIDGE=y'
     require_config -Fx 'CONFIG_BLK_INLINE_ENCRYPTION=y'
     require_config -Fx 'CONFIG_SCSI_UFS_CRYPTO=y'
-    for option in SPMI HWSPINLOCK; do
+    for option in SPMI HWSPINLOCK CMA DMA_CMA; do
         require_config -Fx "CONFIG_$option=y"
     done
     for option in SPMI_MSM_PMIC_ARB MFD_SPMI_PMIC QCOM_PDC HWSPINLOCK_QCOM QCOM_SMEM; do
+        require_config -Fx "CONFIG_$option=m"
+    done
+    for option in RPMSG_QCOM_GLINK RPMSG_QCOM_GLINK_SMEM RPMSG_QCOM_SMD \
+        QCOM_RPROC_COMMON QCOM_Q6V5_COMMON QCOM_Q6V5_PAS QCOM_SYSMON \
+        QCOM_PDR_HELPERS QCOM_QMI_HELPERS QRTR_SMD QRTR_TUN QRTR_MHI; do
         require_config -Fx "CONFIG_$option=m"
     done
 fi
@@ -271,6 +284,46 @@ if [[ $variant == onyx-ufs-phy || $variant == onyx-storage-integrated ]]; then
 fi
 if [[ $variant == onyx-storage-integrated ]]; then
     python3 "$script_dir/../onyx/collect-storage-modules.py" "$out" "$evidence"
+    python3 "$script_dir/../onyx/collect-system-dlkm.py" "$out" "$evidence"
+    hash_files+=(system-dlkm-module-dependencies.tsv system-dlkm-modules.load.candidate system-dlkm-modules/SHA256SUMS)
+    python3 "$script_dir/../onyx/collect-system-dlkm.py" "$out" "$evidence" vendor-ipc
+    hash_files+=(vendor-ipc-module-dependencies.tsv vendor-ipc-modules.load.candidate vendor-ipc-modules/SHA256SUMS)
+    pas_module=$evidence/vendor-ipc-modules/drivers/remoteproc/qcom_q6v5_pas.ko
+    modinfo -F alias "$pas_module" > "$evidence/tuna-pas-aliases.txt"
+    for subsystem in adsp cdsp modem wpss; do
+        alias="of:N*T*Cqcom,tuna-$subsystem-pasC*"
+        if ! grep -Fx -- "$alias" "$evidence/tuna-pas-aliases.txt"; then
+            printf 'Missing Tuna PAS alias: %s\n' "$alias" >&2
+            exit 1
+        fi
+    done
+    hash_files+=(tuna-pas-aliases.txt)
+    llvm-readelf-19 -sW "$pas_module" > "$evidence/tuna-pas-symbols.txt"
+    mdt_provider=vmlinux
+    if grep -Fxq 'CONFIG_QCOM_MDT_LOADER=m' "$out/.config"; then
+        mdt_provider=drivers/soc/qcom/mdt_loader
+    fi
+    for symbol in qcom_mdt_pas_init_dma qcom_scm_pas_metadata_release_dma qcom_scm_pas_init_image_dma; do
+        provider=vmlinux
+        case $symbol in
+            qcom_mdt_pas_init_dma) provider=$mdt_provider ;;
+        esac
+        # The SCM init API is imported by the MDT loader, not by the PAS driver.
+        if [[ $symbol != qcom_scm_pas_init_image_dma ]]; then
+            awk -v symbol="$symbol" '$7 == "UND" && $8 == symbol { print; found = 1 }
+                END { exit !found }' "$evidence/tuna-pas-symbols.txt" || {
+                printf 'Missing Tuna PAS module import: %s\n' "$symbol" >&2
+                exit 1
+            }
+        fi
+        awk -v symbol="$symbol" -v provider="$provider" '
+            $2 == symbol && $3 == provider && $4 == "EXPORT_SYMBOL_GPL" { print; found = 1 }
+            END { exit !found }' "$out/Module.symvers" || {
+            printf 'Missing Tuna PAS GPL export: %s (%s)\n' "$symbol" "$provider" >&2
+            exit 1
+        }
+    done > "$evidence/tuna-pas-dma-linkage.txt"
+    hash_files+=(tuna-pas-symbols.txt tuna-pas-dma-linkage.txt)
     for symbol in qcom_ice_wrapped_supported qcom_ice_program_wrapped_key \
                   qcom_ice_evict_wrapped_key qcom_ice_derive_sw_secret; do
         awk -v symbol="$symbol" '
@@ -291,5 +344,9 @@ if [[ $variant == onyx-storage-integrated ]]; then
         }
     done > "$evidence/ufs-wrapped-ice-linkage.txt"
     hash_files+=(ufs-wrapped-ice-linkage.txt)
+    bash "$script_dir/../onyx/check-qti-pmic-glink-build.sh" \
+        "$src" "$out" "$work_dir/qti-pmic-glink" "$evidence" "$release"
+    hash_files+=(qti-pmic-glink-kbuild.log qti-pmic-glink-elf.txt qti-pmic-glink-aliases.txt
+                 qti-pmic-glink-exports.txt pmic-glink-compile-test/qti_pmic_glink.ko)
 fi
 (cd "$evidence" && sha256sum "${hash_files[@]}" > SHA256SUMS)

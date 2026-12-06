@@ -1,0 +1,2 @@
+4067f36718dcfb4bfe974aee1db3adf19c900c835c68b2577cd62949476cd820  drivers/soc/qcom/qti_pmic_glink.c
+223d0530ab0453494f3de828b3ce759ca8a8840d6c29d02f084692905a0304ae  include/linux/soc/qcom/qti_pmic_glink.h
