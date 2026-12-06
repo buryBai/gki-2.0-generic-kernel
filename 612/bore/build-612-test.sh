@@ -288,7 +288,11 @@ if [[ $variant == onyx-storage-integrated ]]; then
     hash_files+=(system-dlkm-module-dependencies.tsv system-dlkm-modules.load.candidate system-dlkm-modules/SHA256SUMS)
     python3 "$script_dir/../onyx/collect-system-dlkm.py" "$out" "$evidence" vendor-ipc
     hash_files+=(vendor-ipc-module-dependencies.tsv vendor-ipc-modules.load.candidate vendor-ipc-modules/SHA256SUMS)
-    pas_module=$evidence/vendor-ipc-modules/drivers/remoteproc/qcom_q6v5_pas.ko
+    pas_module=$evidence/vendor-ipc-modules/kernel/drivers/remoteproc/qcom_q6v5_pas.ko
+    if [[ ! -s $pas_module ]]; then
+        printf 'Collected Tuna PAS module missing: %s\n' "$pas_module" >&2
+        exit 1
+    fi
     modinfo -F alias "$pas_module" > "$evidence/tuna-pas-aliases.txt"
     for subsystem in adsp cdsp modem wpss; do
         alias="of:N*T*Cqcom,tuna-$subsystem-pasC*"
