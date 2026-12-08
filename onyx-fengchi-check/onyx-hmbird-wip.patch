@@ -1071,7 +1071,7 @@ diff --git a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 new file mode 100644
 --- /dev/null
 +++ b/kernel/sched/hmbird/hmbird.c
-@@ -0,0 +1,4364 @@
+@@ -0,0 +1,4345 @@
 +// SPDX-License-Identifier: GPL-2.0
 +
 +/*
@@ -4836,26 +4836,7 @@ new file mode 100644
 +
 +static void hmbird_err_exit_workfn(struct work_struct *work)
 +{
-+	int cpu;
-+	struct cpufreq_policy *policy;
-+
 +	hmbird_ctrl(false);
-+
-+	for_each_present_cpu(cpu) {
-+		policy = cpufreq_cpu_get(cpu);
-+		if (!policy)
-+			continue;
-+		if (cpu != policy->cpu)
-+			goto put;
-+		down_write(&policy->rwsem);
-+		WARN_ON(store_scaling_governor(policy,
-+				saved_gov[cpu], strlen(saved_gov[cpu])) <= 0);
-+		up_write(&policy->rwsem);
-+		hmbird_info_trace("<heartbeat>:restore origin gov : %s\n", saved_gov[cpu]);
-+put:
-+		cpufreq_cpu_put(policy);
-+	}
-+	memset((char *)saved_gov, 0, sizeof(saved_gov));
 +}
 +
 +void hmbird_ops_exit(void)
@@ -5682,7 +5663,7 @@ diff --git a/kernel/sched/hmbird/hmbird_sched_proc.c b/kernel/sched/hmbird/hmbir
 new file mode 100644
 --- /dev/null
 +++ b/kernel/sched/hmbird/hmbird_sched_proc.c
-@@ -0,0 +1,635 @@
+@@ -0,0 +1,610 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Copyright (C) 2024 Oplus. All rights reserved.
@@ -5732,12 +5713,9 @@ new file mode 100644
 +int heartbeat;
 +int heartbeat_enable = 1;
 +int watchdog_enable;
-+int save_gov;
 +u64 cpu_cluster_masks;
 +int hmbird_preempt_policy;
 +int cluster_separate;
-+
-+char saved_gov[NR_CPUS][MAX_GOV_LEN];
 +
 +static int set_proc_buf_val(struct file *file, const char __user *buf, size_t count, int *val)
 +{
@@ -5881,23 +5859,6 @@ new file mode 100644
 +HMBIRD_PROC_OPS(sched_ravg_window_frame_per_sec, hmbird_common_open,
 +			sched_ravg_window_frame_per_sec_proc_write);
 +/* sched_ravg_window_frame_per_sec ops end */
-+
-+static ssize_t save_gov_str(struct file *file, const char __user *buf,
-+					size_t count, loff_t *ppos)
-+{
-+	int cpu;
-+	struct cpufreq_policy *policy;
-+
-+	for_each_possible_cpu(cpu) {
-+		policy = cpufreq_cpu_get(cpu);
-+		if (!policy || (cpu != policy->cpu))
-+			continue;
-+		WARN_ON(show_scaling_governor(policy, saved_gov[cpu]) <= 0);
-+		hmbird_info_systrace("<gov_restore>:save origin gov : %s\n", saved_gov[cpu]);
-+	}
-+	return count;
-+}
-+HMBIRD_PROC_OPS(save_gov, hmbird_common_open, save_gov_str);
 +
 +static ssize_t cpu_cluster_proc_write(struct file *file, const char __user *buf,
 +							size_t count, loff_t *ppos)
@@ -6178,11 +6139,6 @@ new file mode 100644
 +					hmbird_dir,
 +					&cpu_cluster_masks_proc_ops,
 +					&cpu_cluster_masks);
-+
-+	HMBIRD_CREATE_PROC_ENTRY_DATA("save_gov", HMBIRD_PROC_PERMISSION,
-+					hmbird_dir,
-+					&save_gov_proc_ops,
-+					&save_gov);
 +
 +	HMBIRD_CREATE_PROC_ENTRY_DATA("heartbeat", HMBIRD_PROC_PERMISSION,
 +					hmbird_dir,
@@ -7344,7 +7300,7 @@ diff --git a/kernel/sched/hmbird/slim.h b/kernel/sched/hmbird/slim.h
 new file mode 100644
 --- /dev/null
 +++ b/kernel/sched/hmbird/slim.h
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,53 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +
 +#ifndef __SLIM_H
@@ -7396,9 +7352,6 @@ new file mode 100644
 +};
 +
 +extern struct boost_policy_params boost_policy_params;
-+
-+#define MAX_GOV_LEN     (16)
-+extern char saved_gov[NR_CPUS][MAX_GOV_LEN];
 +
 +#endif
 diff --git a/kernel/sched/hmbird.h b/kernel/sched/hmbird.h
