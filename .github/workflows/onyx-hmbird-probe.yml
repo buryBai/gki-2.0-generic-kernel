@@ -1,0 +1,59 @@
+name: Onyx HMBIRD compile probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      full_kmi:
+        description: Build baseline and patched kernels for KMI comparison
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Check out probe files
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Check out pinned ACK source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: unmoved21/android_kernel_xiaomi_onyx
+          ref: 75935bb82f02aecb14e6ff43ac03116b7a6a4242
+          path: ack-source
+          persist-credentials: false
+
+      - name: Install ARM64 kernel build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18 llvm-18 make bc bison flex libssl-dev libelf-dev dwarves
+
+      - name: Compile scheduler probe
+        env:
+          JOBS: 4
+          FULL_KMI: ${{ inputs.full_kmi && '1' || '0' }}
+        run: |
+          set -o pipefail
+          bash onyx-fengchi-check/build-probe.sh "$GITHUB_WORKSPACE/ack-source" "$RUNNER_TEMP/onyx-probe-out" 2>&1 | tee "$RUNNER_TEMP/onyx-probe.log"
+
+      - name: Save compile log and configuration
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: onyx-hmbird-compile-probe
+          path: |
+            ${{ runner.temp }}/onyx-probe.log
+            ${{ runner.temp }}/onyx-probe-out/build-inputs.txt
+            ${{ runner.temp }}/onyx-probe-out/kmi-config.diff
+            ${{ runner.temp }}/onyx-probe-out/.config
+            ${{ runner.temp }}/onyx-probe-out/Module.symvers
+            ${{ runner.temp }}/onyx-probe-out/kmi-baseline/.config
+            ${{ runner.temp }}/onyx-probe-out/kmi-baseline/Module.symvers
+          include-hidden-files: true
+          if-no-files-found: warn
