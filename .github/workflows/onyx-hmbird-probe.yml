@@ -42,6 +42,23 @@ jobs:
           set -o pipefail
           bash onyx-fengchi-check/build-probe.sh "$GITHUB_WORKSPACE/ack-source" "$RUNNER_TEMP/onyx-probe-out" 2>&1 | tee "$RUNNER_TEMP/onyx-probe.log"
 
+      - name: Record scheduler structure layouts
+        if: ${{ always() && inputs.full_kmi }}
+        run: |
+          out="$RUNNER_TEMP/onyx-probe-out"
+          if [[ ! -s "$out/Module.symvers" || ! -s "$out/kmi-baseline/Module.symvers" ]]; then
+            echo 'Both kernels must finish linking before layout comparison.'
+            exit 0
+          fi
+          status=0
+          bash onyx-fengchi-check/compare_sched_layout.sh \
+            "$out/kmi-baseline/vmlinux" "$out/vmlinux" "$out/layout" || status=$?
+          case "$status" in
+            0) echo 'Scheduler layouts match.' ;;
+            1) echo 'Scheduler layout text differs. Review the archived offsets and KABI unions.' ;;
+            *) exit "$status" ;;
+          esac
+
       - name: Save compile log and configuration
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -55,5 +72,7 @@ jobs:
             ${{ runner.temp }}/onyx-probe-out/Module.symvers
             ${{ runner.temp }}/onyx-probe-out/kmi-baseline/.config
             ${{ runner.temp }}/onyx-probe-out/kmi-baseline/Module.symvers
+            ${{ runner.temp }}/onyx-probe-out/layout/*.txt
+            ${{ runner.temp }}/onyx-probe-out/layout/sched-layout.diff
           include-hidden-files: true
           if-no-files-found: warn
