@@ -68,6 +68,7 @@ jobs:
             ${{ runner.temp }}/onyx-probe.log
             ${{ runner.temp }}/onyx-probe-out/build-inputs.txt
             ${{ runner.temp }}/onyx-probe-out/kmi-config.diff
+            ${{ runner.temp }}/onyx-probe-out/kmi-report.txt
             ${{ runner.temp }}/onyx-probe-out/.config
             ${{ runner.temp }}/onyx-probe-out/Module.symvers
             ${{ runner.temp }}/onyx-probe-out/kmi-baseline/.config
@@ -76,3 +77,14 @@ jobs:
             ${{ runner.temp }}/onyx-probe-out/layout/sched-layout.diff
           include-hidden-files: true
           if-no-files-found: warn
+
+      - name: Save raw ARM64 kernel image
+        if: ${{ success() && inputs.full_kmi }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: onyx-hmbird-test-image
+          path: |
+            ${{ runner.temp }}/onyx-probe-out/arch/arm64/boot/Image
+            ${{ runner.temp }}/onyx-probe-out/Image.sha256
+            ${{ runner.temp }}/onyx-probe-out/build-inputs.txt
+          if-no-files-found: error
