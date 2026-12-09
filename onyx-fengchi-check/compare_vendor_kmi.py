@@ -1,12 +1,13 @@
-"""Compare ACK kernel export CRCs against the Onyx vendor ramdisk inventory."""
+"""Compare ACK build export CRCs against the Onyx vendor ramdisk inventory."""
 import argparse
 from collections import defaultdict
 import json
 from pathlib import Path
 
 
-def read_kernel_exports(path):
+def read_kernel_exports(path, *, include_modular=False):
     exports = {}
+    versioned_kernel_export = False
     for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
         fields = line.split()
         if not fields:
@@ -14,16 +15,18 @@ def read_kernel_exports(path):
         if len(fields) not in (4, 5):
             raise ValueError(f'{path}:{number}: expected a Module.symvers record')
         crc, symbol, provider = fields[:3]
-        if provider == 'vmlinux':
+        if provider == 'vmlinux' or include_modular:
             if symbol in exports:
-                raise ValueError(f'{path}:{number}: duplicate kernel export {symbol}')
+                raise ValueError(f'{path}:{number}: duplicate export {symbol}')
             exports[symbol] = int(crc, 16)
-    if not exports or not any(exports.values()):
+            if provider == 'vmlinux' and exports[symbol]:
+                versioned_kernel_export = True
+    if not versioned_kernel_export:
         raise ValueError(f'{path}: no versioned vmlinux exports found')
     return exports
 
 
-def compare(inventory, baseline, candidate):
+def compare(inventory, baseline, candidate, *, include_modular=False):
     users = defaultdict(dict)
     ramdisk_providers = defaultdict(list)
     for path, module in inventory.items():
@@ -35,10 +38,11 @@ def compare(inventory, baseline, candidate):
         raise ValueError('Vendor inventory contains no versioned imports')
 
     relevant = users.keys() & (baseline.keys() | candidate.keys())
+    scope = 'build' if include_modular else 'kernel'
     if not relevant:
-        raise ValueError('Vendor inventory has no overlap with ACK kernel exports')
-    print(f'versioned_vendor_symbols={len(users)} overlapping_kernel_exports={len(relevant)}')
-    print(f'outside_both_kernel_export_tables={len(users) - len(relevant)} '
+        raise ValueError(f'Vendor inventory has no overlap with ACK {scope} exports')
+    print(f'versioned_vendor_symbols={len(users)} overlapping_{scope}_exports={len(relevant)}')
+    print(f'outside_both_{scope}_export_tables={len(users) - len(relevant)} '
           f'with_ramdisk_provider={sum(symbol in ramdisk_providers for symbol in users.keys() - relevant)}')
     regressions = preexisting = 0
     for symbol in sorted(relevant):
@@ -69,9 +73,13 @@ def main():
     parser.add_argument('inventory', type=Path)
     parser.add_argument('baseline', type=Path)
     parser.add_argument('candidate', type=Path)
+    parser.add_argument('--include-modular', action='store_true',
+                        help='Also check exports from modules built by ACK')
     args = parser.parse_args()
     return compare(json.loads(args.inventory.read_text(encoding='utf-8')),
-                   read_kernel_exports(args.baseline), read_kernel_exports(args.candidate))
+                   read_kernel_exports(args.baseline, include_modular=args.include_modular),
+                   read_kernel_exports(args.candidate, include_modular=args.include_modular),
+                   include_modular=args.include_modular)
 
 
 if __name__ == '__main__':

@@ -63,6 +63,8 @@ make "${make_args[@]}" "${jobs[@]}" kernel/sched/core.o kernel/sched/build_polic
 if [[ ${FULL_KMI:-0} == 1 ]]; then
     "$source_dir/scripts/diffconfig" "$baseline_dir/.config" "$output_dir/.config" | tee "$output_dir/kmi-config.diff"
     make "${make_args[@]}" "${jobs[@]}" vmlinux modules
-    python3 "$project/compare_vendor_kmi.py" "$project/onyx-vendor-ramdisk-kmi.json" \
-        "$baseline_dir/Module.symvers" "$output_dir/Module.symvers"
+    python3 "$project/compare_vendor_kmi.py" --include-modular "$project/onyx-vendor-ramdisk-kmi.json" \
+        "$baseline_dir/Module.symvers" "$output_dir/Module.symvers" | tee "$output_dir/kmi-report.txt"
+    make "${make_args[@]}" "${jobs[@]}" Image
+    (cd -- "$output_dir" && sha256sum arch/arm64/boot/Image > Image.sha256)
 fi
