@@ -464,17 +464,18 @@ diff --git a/include/linux/sched.h b/include/linux/sched.h
  /*
   * Task state bitmask. NOTE! These bits are also
   * encoded in fs/proc/array.c: get_task_state().
-@@ -1551,6 +1555,10 @@
+@@ -1532,7 +1536,11 @@
+ 		unsigned	user_dumpable:1;
+ 		});
  
- #ifdef CONFIG_USER_EVENTS
- 	struct user_event_mm		*user_event_mm;
-+#endif
-+
 +#ifdef CONFIG_HMBIRD_SCHED
-+	struct hmbird_entity		*hmbird_task;
- #endif
- 
- 	/*
++	ANDROID_KABI_USE(3, struct hmbird_entity *hmbird_task);
++#else
+ 	ANDROID_KABI_RESERVE(3);
++#endif
+ 	ANDROID_KABI_RESERVE(4);
+ 	ANDROID_KABI_RESERVE(5);
+ 	ANDROID_KABI_RESERVE(6);
 @@ -1940,6 +1948,90 @@
  	return PRIO_TO_NICE((p)->static_prio);
  }
@@ -627,7 +628,7 @@ diff --git a/kernel/fork.c b/kernel/fork.c
 diff --git a/kernel/Kconfig.preempt b/kernel/Kconfig.preempt
 --- a/kernel/Kconfig.preempt
 +++ b/kernel/Kconfig.preempt
-@@ -133,4 +133,9 @@
+@@ -133,4 +133,10 @@
  	  which is the likely usage by Linux distributions, there should
  	  be no measurable impact on performance.
  
@@ -635,6 +636,7 @@ diff --git a/kernel/Kconfig.preempt b/kernel/Kconfig.preempt
 +config HMBIRD_SCHED
 +	bool "Experimental HMBIRD scheduling class"
 +	depends on ARM64 && SMP && PROC_FS && CGROUP_SCHED && !SCHED_CORE
++	depends on ANDROID_KABI_RESERVE
 +	help
 +	  Build the experimental HMBIRD scheduling class for SM8735.
 +	  The scheduler is disabled at boot.
@@ -7733,14 +7735,16 @@ diff --git a/kernel/sched/sched.h b/kernel/sched/sched.h
  	return policy == SCHED_NORMAL || policy == SCHED_BATCH;
  }
  
-@@ -1206,7 +1210,24 @@
+@@ -1204,9 +1208,26 @@
+ 
+ 	ANDROID_KABI_RESERVE(1);
  	ANDROID_KABI_RESERVE(2);
++#ifdef CONFIG_HMBIRD_SCHED
++	ANDROID_KABI_USE(3, struct hmbird_rq *hmbird_rq);
++	ANDROID_KABI_USE(4, struct hmbird_ops *hmbird_ops);
++#else
  	ANDROID_KABI_RESERVE(3);
  	ANDROID_KABI_RESERVE(4);
-+
-+#ifdef CONFIG_HMBIRD_SCHED
-+	struct hmbird_rq	*hmbird_rq;
-+	struct hmbird_ops	*hmbird_ops;
 +#endif
  };
 +

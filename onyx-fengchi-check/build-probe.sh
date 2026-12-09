@@ -56,7 +56,7 @@ make "${make_args[@]}" gki_defconfig
 make "${make_args[@]}" olddefconfig
 if ! grep -Fx 'CONFIG_HMBIRD_SCHED=y' "$output_dir/.config"; then
     echo 'Kconfig did not enable HMBIRD_SCHED. Resolved dependencies:' >&2
-    grep -E '^(CONFIG_(ARM64|SMP|PROC_FS|CGROUP_SCHED|SCHED_CORE)=|# CONFIG_(ARM64|SMP|PROC_FS|CGROUP_SCHED|SCHED_CORE) is not set$)' "$output_dir/.config" >&2 || true
+    grep -E '^(CONFIG_(ARM64|SMP|PROC_FS|CGROUP_SCHED|SCHED_CORE|ANDROID_KABI_RESERVE)=|# CONFIG_(ARM64|SMP|PROC_FS|CGROUP_SCHED|SCHED_CORE|ANDROID_KABI_RESERVE) is not set$)' "$output_dir/.config" >&2 || true
     exit 1
 fi
 make "${make_args[@]}" "${jobs[@]}" kernel/sched/core.o kernel/sched/build_policy.o kernel/sched/build_utility.o kernel/fork.o kernel/time/tick-sched.o
