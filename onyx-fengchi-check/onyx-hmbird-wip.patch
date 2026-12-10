@@ -643,7 +643,7 @@ diff --git a/kernel/Kconfig.preempt b/kernel/Kconfig.preempt
 diff --git a/kernel/sched/build_policy.c b/kernel/sched/build_policy.c
 --- a/kernel/sched/build_policy.c
 +++ b/kernel/sched/build_policy.c
-@@ -52,3 +52,36 @@
+@@ -52,3 +52,49 @@
  #include "cputime.c"
  #include "deadline.c"
  
@@ -666,8 +666,16 @@ diff --git a/kernel/sched/build_policy.c b/kernel/sched/build_policy.c
 +}
 +__setup("onyx_hmbird=", onyx_hmbird_setup);
 +
++static int hmbird_status_show(struct seq_file *m, void *unused)
++{
++	seq_printf(m, "enabled=%d\n", !!hmbird_enabled());
++	return 0;
++}
++
 +static int __init hmbird_controls_init(void)
 +{
++	int ret;
++
 +	if (!hmbird_controls_requested(onyx_hmbird_opt_in))
 +		return 0;
 +	if (!hmbird_cpu_layout_supported())
@@ -676,7 +684,12 @@ diff --git a/kernel/sched/build_policy.c b/kernel/sched/build_policy.c
 +		return -ENOMEM;
 +
 +	hmbird_shadow_tick_init();
-+	return hmbird_proc_init();
++	ret = hmbird_proc_init();
++	if (ret)
++		return ret;
++	if (!proc_create_single("onyx_hmbird_status", 0444, NULL, hmbird_status_show))
++		pr_warn("HMBIRD: could not register read-only status node\n");
++	return 0;
 +}
 +device_initcall(hmbird_controls_init);
 +#endif
