@@ -643,7 +643,7 @@ diff --git a/kernel/Kconfig.preempt b/kernel/Kconfig.preempt
 diff --git a/kernel/sched/build_policy.c b/kernel/sched/build_policy.c
 --- a/kernel/sched/build_policy.c
 +++ b/kernel/sched/build_policy.c
-@@ -52,3 +52,49 @@
+@@ -52,3 +52,36 @@
  #include "cputime.c"
  #include "deadline.c"
  
@@ -666,16 +666,8 @@ diff --git a/kernel/sched/build_policy.c b/kernel/sched/build_policy.c
 +}
 +__setup("onyx_hmbird=", onyx_hmbird_setup);
 +
-+static int hmbird_status_show(struct seq_file *m, void *unused)
-+{
-+	seq_printf(m, "enabled=%d\n", !!hmbird_enabled());
-+	return 0;
-+}
-+
 +static int __init hmbird_controls_init(void)
 +{
-+	int ret;
-+
 +	if (!hmbird_controls_requested(onyx_hmbird_opt_in))
 +		return 0;
 +	if (!hmbird_cpu_layout_supported())
@@ -684,12 +676,7 @@ diff --git a/kernel/sched/build_policy.c b/kernel/sched/build_policy.c
 +		return -ENOMEM;
 +
 +	hmbird_shadow_tick_init();
-+	ret = hmbird_proc_init();
-+	if (ret)
-+		return ret;
-+	if (!proc_create_single("onyx_hmbird_status", 0444, NULL, hmbird_status_show))
-+		pr_warn("HMBIRD: could not register read-only status node\n");
-+	return 0;
++	return hmbird_proc_init();
 +}
 +device_initcall(hmbird_controls_init);
 +#endif
@@ -1086,7 +1073,7 @@ diff --git a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 new file mode 100644
 --- /dev/null
 +++ b/kernel/sched/hmbird/hmbird.c
-@@ -0,0 +1,4345 @@
+@@ -0,0 +1,4357 @@
 +// SPDX-License-Identifier: GPL-2.0
 +
 +/*
@@ -1100,6 +1087,7 @@ new file mode 100644
 +
 +#include <linux/notifier.h>
 +#include <linux/panic_notifier.h>
++#include <linux/printk.h>
 +
 +#include "slim.h"
 +#include "hmbird_sched.h"
@@ -2741,8 +2729,10 @@ new file mode 100644
 +		return;
 +
 +	l1cgrp = cgroup_ancestor_l1(cgrp);
-+	if (l1cgrp)
-+		update_cgroup_ids_table(cgrp->kn->id, cgrp_name_to_idx(l1cgrp));
++	if (!l1cgrp)
++		return;
++
++	update_cgroup_ids_table(cgrp->kn->id, cgrp_name_to_idx(l1cgrp));
 +	cgroup_put(l1cgrp);
 +}
 +
@@ -4587,11 +4577,13 @@ new file mode 100644
 +{
 +	struct cgroup_subsys_state *css;
 +
++	rcu_read_lock();
 +	css_for_each_descendant_pre(css, &root_task_group.css) {
 +		struct task_group *tg = css_tg(css);
 +
 +		cgrp_dsq_idx_init(css->cgroup, tg);
 +	}
++	rcu_read_unlock();
 +	return 0;
 +}
 +
@@ -4952,6 +4944,7 @@ new file mode 100644
 +	 * Lock out forks, cgroup on/offlining and moves before opening the
 +	 * floodgate so that they don't wander into the operations prematurely.
 +	 */
++	printk_deferred(KERN_INFO "onyx_hmbird: waiting for fork lock\n");
 +	percpu_down_write(&hmbird_fork_rwsem);
 +
 +	reset_idle_masks();
@@ -4960,7 +4953,9 @@ new file mode 100644
 +	 * All cgroups should be initialized before letting in tasks. cgroup
 +	 * on/offlining and task migrations are already locked out.
 +	 */
++	printk_deferred(KERN_INFO "onyx_hmbird: cgroup init begin\n");
 +	ret = hmbird_cgroup_init();
++	printk_deferred(KERN_INFO "onyx_hmbird: cgroup init end ret=%d\n", ret);
 +	if (ret)
 +		goto err_disable_unlock;
 +
@@ -4971,6 +4966,7 @@ new file mode 100644
 +	 * tasks. Prep all tasks first and then enable them with preemption
 +	 * disabled.
 +	 */
++	printk_deferred(KERN_INFO "onyx_hmbird: task prep begin\n");
 +	spin_lock_irq(&hmbird_tasks_lock);
 +
 +	atomic_set(&non_hmbird_task, false);
@@ -5009,6 +5005,8 @@ new file mode 100644
 +	 * hmbird_tasks_lock.
 +	 */
 +	start = sched_clock();
++	/* Defer console output while holding hmbird_tasks_lock. */
++	printk_deferred(KERN_INFO "onyx_hmbird: rq switch begin\n");
 +	hmbird_switch_log(HMBIRD_RQ_SWITCH_BEGIN, 0, 1, "");
 +	hmbird_task_iter_init(&sti);
 +	while ((p = hmbird_task_iter_next_filtered_locked(&sti))) {
@@ -5035,6 +5033,7 @@ new file mode 100644
 +	hmbird_task_iter_exit(&sti);
 +
 +	spin_unlock_irq(&hmbird_tasks_lock);
++	printk_deferred(KERN_INFO "onyx_hmbird: rq switch end tasks=%d\n", tcnt);
 +	hmbird_switch_log(HMBIRD_RQ_SWITCH_DONE, 0, 1, "");
 +	preempt_enable();
 +	percpu_up_write(&hmbird_fork_rwsem);
