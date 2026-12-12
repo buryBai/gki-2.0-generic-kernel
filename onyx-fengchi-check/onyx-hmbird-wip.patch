@@ -1073,7 +1073,7 @@ diff --git a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 new file mode 100644
 --- /dev/null
 +++ b/kernel/sched/hmbird/hmbird.c
-@@ -0,0 +1,4360 @@
+@@ -0,0 +1,4362 @@
 +// SPDX-License-Identifier: GPL-2.0
 +
 +/*
@@ -5224,7 +5224,9 @@ new file mode 100644
 +		struct hmbird_entity *entity;
 +
 +		dsq = &gdsqs[i];
-+		raw_spin_lock(&dsq->lock);
++		/* A stopped CPU may still hold this lock during panic. */
++		if (!raw_spin_trylock(&dsq->lock))
++			continue;
 +		if (list_empty(&dsq->fifo)) {
 +			raw_spin_unlock(&dsq->lock);
 +			continue;
