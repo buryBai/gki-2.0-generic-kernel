@@ -56,7 +56,7 @@ new file mode 100644
 +
 +extern atomic_t non_hmbird_task;
 +extern atomic_t __hmbird_ops_enabled;
-+#define hmbird_enabled()           atomic_read(&__hmbird_ops_enabled)
++#define hmbird_enabled()           atomic_read_acquire(&__hmbird_ops_enabled)
 +#define MAX_GLOBAL_DSQS (10)
 +
 +enum hmbird_consts {
@@ -4338,10 +4338,9 @@ new file mode 100644
 +	if (hmbird_enabled()) {
 +		struct rq_flags rf;
 +		struct rq *rq;
-+		p->sched_class = &hmbird_sched_class;
-+		hmbird_ops_prepare_task(p, task_group(p));
 +
 +		rq = task_rq_lock(p, &rf);
++		hmbird_ops_prepare_task(p, task_group(p));
 +		/*
 +		 * Set the weight manually before calling ops.enable() so that
 +		 * the scheduler doesn't see a stale value if they inspect the
@@ -4351,6 +4350,7 @@ new file mode 100644
 +		 */
 +		set_task_hmbird_weight(p);
 +		hmbird_ops_enable_task(p);
++		p->sched_class = &hmbird_sched_class;
 +		refresh_hmbird_weight(p);
 +		task_rq_unlock(rq, p, &rf);
 +	} else {
@@ -4587,13 +4587,13 @@ new file mode 100644
 +	return 0;
 +}
 +
-+/*
-+ * Used by sched_fork() and __setscheduler_prio() to pick the matching
-+ * sched_class. dl/rt are already handled.
-+ */
++/* Require per-task activation before concurrent priority changes can switch class. */
 +bool task_on_hmbird(struct task_struct *p)
 +{
-+	return hmbird_enabled();
++	struct hmbird_entity *entity = get_hmbird_ts(p);
++
++	return hmbird_enabled() && entity &&
++		test_bit(ffs(HMBIRD_TASK_OPS_ENABLED), (unsigned long *)&entity->flags);
 +}
 +
 +static void __setscheduler_prio(struct task_struct *p, int prio)
@@ -4728,7 +4728,7 @@ new file mode 100644
 +
 +bool get_hmbird_ops_enabled(void)
 +{
-+	return atomic_read(&__hmbird_ops_enabled);
++	return hmbird_enabled();
 +}
 +
 +bool get_non_hmbird_task(void)
@@ -4972,14 +4972,12 @@ new file mode 100644
 +	printk_deferred(KERN_INFO "onyx_hmbird: task prep begin\n");
 +	spin_lock_irq(&hmbird_tasks_lock);
 +
-+	atomic_set(&non_hmbird_task, false);
-+	atomic_set(&__hmbird_ops_enabled, true);
-+
 +	hmbird_task_iter_init(&sti);
 +	while ((p = hmbird_task_iter_next_filtered(&sti)))
 +		hmbird_ops_prepare_task(p, task_group(p));
 +
 +	hmbird_task_iter_exit(&sti);
++	printk_deferred(KERN_INFO "onyx_hmbird: task prep end\n");
 +
 +	/*
 +	 * All tasks are prepped but are still ops-disabled. Ensure that
@@ -4994,13 +4992,15 @@ new file mode 100644
 +	 * enabled and need to be recovered.
 +	 */
 +	if (!hmbird_ops_tryset_enable_state(HMBIRD_OPS_ENABLING, HMBIRD_OPS_PREPPING)) {
-+		atomic_set(&non_hmbird_task, true);
-+		atomic_set(&__hmbird_ops_enabled, false);
 +		preempt_enable();
 +		spin_unlock_irq(&hmbird_tasks_lock);
 +		ret = -EBUSY;
 +		goto err_disable_unlock;
 +	}
++
++	/* Publish fully prepared tasks before CPUs enter the HMBIRD paths. */
++	atomic_set(&non_hmbird_task, false);
++	atomic_set_release(&__hmbird_ops_enabled, true);
 +
 +	/*
 +	 * We're fully committed and can't fail. The PREPPED -> ENABLED
