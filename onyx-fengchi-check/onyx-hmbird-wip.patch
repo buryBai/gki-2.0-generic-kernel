@@ -1073,7 +1073,7 @@ diff --git a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 new file mode 100644
 --- /dev/null
 +++ b/kernel/sched/hmbird/hmbird.c
-@@ -0,0 +1,4362 @@
+@@ -0,0 +1,4384 @@
 +// SPDX-License-Identifier: GPL-2.0
 +
 +/*
@@ -1776,11 +1776,6 @@ new file mode 100644
 +}
 +
 +#define PCP_IDX_BIT    (1 << 31)
-+
-+static bool is_pcp_rt(struct task_struct *p)
-+{
-+	return rt_prio(p->prio) && (p->nr_cpus_allowed == 1);
-+}
 +
 +static bool is_pcp_idx(int idx)
 +{
@@ -3120,12 +3115,10 @@ new file mode 100644
 +				(unsigned long *)&get_hmbird_ts(p)->flags),
 +				"task = %s\n", p->comm);
 +
-+	if (is_pcp_rt(p)) {
-+		/* Enqueue percpu rt task to local directly. */
-+		/* Or cause a bug when disable dispatch. */
-+		if (cpumask_test_cpu(cpu_of(rq), p->cpus_ptr))
-+			enq_flags |= HMBIRD_ENQ_LOCAL;
-+	}
++	/* Pinned tasks must remain runnable on their source rq. */
++	if (is_migration_disabled(p) ||
++	    (p->nr_cpus_allowed == 1 && cpumask_test_cpu(cpu_of(rq), p->cpus_ptr)))
++		enq_flags |= HMBIRD_ENQ_LOCAL;
 +
 +	cpu = get_hmbird_ts(p)->critical_affinity_cpu;
 +	if (cpu >= 0) {
@@ -3321,11 +3314,19 @@ new file mode 100644
 +}
 +
 +#ifdef CONFIG_SMP
++static bool hmbird_can_migrate_to(struct task_struct *p, int cpu)
++{
++	return !READ_ONCE(p->migration_disabled) &&
++	       cpumask_test_cpu(cpu, READ_ONCE(p->cpus_ptr));
++}
++
 +/**
 + * move_task_to_local_dsq - Move a task from a different rq to a local DSQ
 + * @rq: rq to move the task into, currently locked
 + * @p: task to move
-+ * @enq_flags: %HMBIRD_ENQ_*
++ * @enq_flags: %HMBIRD_ENQ_* applied at the destination
++ * @dsq: original dispatch queue to restore if affinity changed
++ * @requeue_flags: flags preserving the original queue type
 + *
 + * Move @p which is currently on a different rq to @rq's local DSQ. The caller
 + * must:
@@ -3342,12 +3343,13 @@ new file mode 100644
 + *
 + * 5. Call this function.
 + *
-+ * Returns %true if @p was successfully moved. %false after racing dequeue and
-+ * losing.
++ * Returns %true if @p moved, or %false if dequeue won or affinity changed.
 + */
 +static bool move_task_to_local_dsq(struct rq *rq, struct task_struct *p,
-+					u64 enq_flags)
++					u64 enq_flags, struct hmbird_dispatch_q *dsq,
++					u64 requeue_flags)
 +{
++	struct hmbird_entity *entity = get_hmbird_ts(p);
 +	struct rq *task_rq;
 +
 +	lockdep_assert_rq_held(rq);
@@ -3363,21 +3365,26 @@ new file mode 100644
 +	 *
 +	 * See dispatch_dequeue() for the counterpart.
 +	 */
-+	if (unlikely(get_hmbird_ts(p)->holding_cpu != raw_smp_processor_id()))
++	if (unlikely(entity->holding_cpu != raw_smp_processor_id()))
 +		return false;
 +
 +	/* @p->rq couldn't have changed if we're still the holding cpu */
 +	task_rq = task_rq(p);
 +	lockdep_assert_rq_held(task_rq);
++
++	/* Affinity may have changed while acquiring both rq locks. */
++	if (!hmbird_can_migrate_to(p, cpu_of(rq))) {
++		entity->holding_cpu = -1;
++		entity->dsq = NULL;
++		dispatch_enqueue(dsq, p, requeue_flags);
++		return false;
++	}
++
 +	deactivate_task(task_rq, p, 0);
 +	set_task_cpu(p, cpu_of(rq));
-+	get_hmbird_ts(p)->sticky_cpu = cpu_of(rq);
++	entity->sticky_cpu = cpu_of(rq);
 +
-+	/*
-+	 * We want to pass hmbird-specific enq_flags but activate_task() will
-+	 * truncate the upper 32 bit. As we own @rq, we can pass them through
-+	 * @get_hmbird_rq(rq)->extra_enq_flags instead.
-+	 */
++	/* Pass the high HMBIRD enqueue flags through the locked destination rq. */
 +	hmbird_cond_deferred_err(EXTRA_FLAGS, get_hmbird_rq(rq)->extra_enq_flags,
 +					"task = %s\n", p->comm);
 +	get_hmbird_rq(rq)->extra_enq_flags = enq_flags;
@@ -3452,10 +3459,22 @@ new file mode 100644
 +
 +static bool task_can_run_on_rq(struct task_struct *p, struct rq *rq, struct hmbird_dispatch_q *dsq)
 +{
-+	if (!cpumask_test_cpu(cpu_of(rq), task_cpu_possible_mask(p)))
++	int cpu = cpu_of(rq);
++
++	if (!cpumask_test_cpu(cpu, task_cpu_possible_mask(p)))
 +		return false;
 +
-+	if (!task_fits_cpu_hmbird(p, cpu_of(rq)))
++	/* Pinned work on its own rq must be able to bypass placement heuristics. */
++	if (rq == task_rq(p)) {
++		if (READ_ONCE(p->migration_disabled) ||
++		    (READ_ONCE(p->nr_cpus_allowed) == 1 &&
++		     cpumask_test_cpu(cpu, READ_ONCE(p->cpus_ptr))))
++			return test_rq_online(rq);
++	} else if (!hmbird_can_migrate_to(p, cpu)) {
++		return false;
++	}
++
++	if (!task_fits_cpu_hmbird(p, cpu))
 +		return false;
 +
 +	if (check_misfit_task_on_little(p, rq, dsq))
@@ -3506,6 +3525,7 @@ new file mode 100644
 +	struct rb_node *rb_node;
 +	struct rq *task_rq;
 +	unsigned long flags;
++	u64 requeue_flags;
 +	bool moved = false;
 +	struct task_struct *may_fit = NULL;
 +	int skip = 0;
@@ -3589,6 +3609,8 @@ new file mode 100644
 +	 */
 +	hmbird_cond_deferred_err(HOLDING_CPU2, get_hmbird_ts(p)->holding_cpu >= 0,
 +					"task = %s\n", p->comm);
++	requeue_flags = (get_hmbird_ts(p)->dsq_flags & HMBIRD_TASK_DSQ_ON_PRIQ) ?
++			HMBIRD_ENQ_DSQ_PRIQ : 0;
 +	task_unlink_from_dsq(p, dsq);
 +	dsq->nr--;
 +	get_hmbird_ts(p)->holding_cpu = raw_smp_processor_id();
@@ -3598,7 +3620,7 @@ new file mode 100644
 +	double_lock_balance(rq, task_rq);
 +	rq_repin_lock(rq, rf);
 +
-+	moved = move_task_to_local_dsq(rq, p, 0);
++	moved = move_task_to_local_dsq(rq, p, 0, dsq, requeue_flags);
 +
 +	double_unlock_balance(rq, task_rq);
 +#endif /* CONFIG_SMP */
