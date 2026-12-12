@@ -1073,7 +1073,7 @@ diff --git a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 new file mode 100644
 --- /dev/null
 +++ b/kernel/sched/hmbird/hmbird.c
-@@ -0,0 +1,4357 @@
+@@ -0,0 +1,4360 @@
 +// SPDX-License-Identifier: GPL-2.0
 +
 +/*
@@ -4695,8 +4695,8 @@ new file mode 100644
 +
 +static void scheduler_switch_done(bool final_state)
 +{
-+	/* set scx_enable again, switch may fail. */
-+	scx_enable = final_state;
++	/* Publish the final state after the switch. */
++	WRITE_ONCE(scx_enable, final_state);
 +	/* reset heartbeat*/
 +	WRITE_ONCE(next_hb, jiffies + HEARTBEAT_TIMEOUT);
 +
@@ -4900,14 +4900,17 @@ new file mode 100644
 +	if (!hmbird_isolate_masks_ready())
 +		return -ENOMEM;
 +
++	printk_deferred(KERN_INFO "onyx_hmbird: checking CPU hotplug\n");
 +	if (!check_and_disable_cpuhp()) {
 +		hmbird_switch_log(HMBIRD_DISABLED, 0, 1, "cpu offline");
 +		return -EBUSY;
 +	}
++	printk_deferred(KERN_INFO "onyx_hmbird: CPU hotplug check passed\n");
 +	hmbird_switch_log(HMBIRD_SWITCH_PREP, 0, 1, "");
 +	mutex_lock(&hmbird_ops_enable_mutex);
 +
 +	if (!hmbird_ops_helper) {
++		printk_deferred(KERN_INFO "onyx_hmbird: creating enable helper\n");
 +		WRITE_ONCE(hmbird_ops_helper,
 +				hmbird_create_rt_helper("hmbird_ops_helper"));
 +		if (!hmbird_ops_helper) {
@@ -5677,13 +5680,14 @@ diff --git a/kernel/sched/hmbird/hmbird_sched_proc.c b/kernel/sched/hmbird/hmbir
 new file mode 100644
 --- /dev/null
 +++ b/kernel/sched/hmbird/hmbird_sched_proc.c
-@@ -0,0 +1,610 @@
+@@ -0,0 +1,618 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Copyright (C) 2024 Oplus. All rights reserved.
 + */
 +
 +#include <linux/module.h>
++#include <linux/printk.h>
 +#include <linux/proc_fs.h>
 +#include <linux/seq_file.h>
 +#include <linux/uaccess.h>
@@ -5818,14 +5822,21 @@ new file mode 100644
 +static ssize_t scx_enable_proc_write(struct file *file, const char __user *buf,
 +								size_t count, loff_t *ppos)
 +{
-+	int *pval = (int *)pde_data(file_inode(file));
++	int requested, ret;
 +
-+	if (set_proc_buf_val(file, buf, count, pval))
-+		return -EFAULT;
++	printk_deferred(KERN_INFO "onyx_hmbird: switch write entered\n");
++	ret = set_proc_buf_val(file, buf, count, &requested);
++	if (ret)
++		return ret;
++	if (requested != 0 && requested != 1)
++		return -EINVAL;
 +
++	printk_deferred(KERN_INFO "onyx_hmbird: switch request=%d\n", requested);
 +	WRITE_ONCE(sw_type, HMBIRD_SWITCH_PROC);
-+	if (hmbird_ctrl(*pval))
-+		return -EFAULT;
++	ret = hmbird_ctrl(requested);
++	printk_deferred(KERN_INFO "onyx_hmbird: switch returned ret=%d\n", ret);
++	if (ret)
++		return ret;
 +
 +	return count;
 +}
