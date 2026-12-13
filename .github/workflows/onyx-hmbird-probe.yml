@@ -7,6 +7,12 @@ on:
         description: Build baseline and patched kernels for KMI comparison
         type: boolean
         default: false
+  workflow_call:
+    inputs:
+      xmiport_kmi:
+        description: Build both kernels and compare the X-MiPort OS4.0.36 module inventory
+        type: boolean
+        required: true
 
 permissions:
   contents: read
@@ -15,6 +21,8 @@ jobs:
   compile:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    env:
+      FULL_KMI: ${{ (inputs.full_kmi || inputs.xmiport_kmi) && '1' || '0' }}
     steps:
       - name: Check out probe files
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -37,13 +45,12 @@ jobs:
       - name: Compile scheduler probe
         env:
           JOBS: 4
-          FULL_KMI: ${{ inputs.full_kmi && '1' || '0' }}
         run: |
           set -o pipefail
           bash onyx-fengchi-check/build-probe.sh "$GITHUB_WORKSPACE/ack-source" "$RUNNER_TEMP/onyx-probe-out" 2>&1 | tee "$RUNNER_TEMP/onyx-probe.log"
 
       - name: Record scheduler structure layouts
-        if: ${{ always() && inputs.full_kmi }}
+        if: ${{ always() && env.FULL_KMI == '1' }}
         run: |
           out="$RUNNER_TEMP/onyx-probe-out"
           if [[ ! -s "$out/Module.symvers" || ! -s "$out/kmi-baseline/Module.symvers" ]]; then
@@ -59,6 +66,17 @@ jobs:
             *) exit "$status" ;;
           esac
 
+      - name: Check X-MiPort OS4.0.36 module CRCs
+        if: ${{ inputs.xmiport_kmi }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/onyx-probe-out"
+          inventory=onyx-fengchi-check/onyx-miport-vendor-kmi.json
+          sha256sum "$inventory" > "$out/xmiport-kmi-report.txt"
+          python3 onyx-fengchi-check/compare_vendor_kmi.py --include-modular --strict "$inventory" \
+            "$out/kmi-baseline/Module.symvers" "$out/Module.symvers" \
+            | tee -a "$out/xmiport-kmi-report.txt"
+
       - name: Save compile log and configuration
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -69,6 +87,7 @@ jobs:
             ${{ runner.temp }}/onyx-probe-out/build-inputs.txt
             ${{ runner.temp }}/onyx-probe-out/kmi-config.diff
             ${{ runner.temp }}/onyx-probe-out/kmi-report.txt
+            ${{ runner.temp }}/onyx-probe-out/xmiport-kmi-report.txt
             ${{ runner.temp }}/onyx-probe-out/.config
             ${{ runner.temp }}/onyx-probe-out/Module.symvers
             ${{ runner.temp }}/onyx-probe-out/kmi-baseline/.config
@@ -79,7 +98,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Save raw ARM64 kernel image
-        if: ${{ success() && inputs.full_kmi }}
+        if: ${{ success() && env.FULL_KMI == '1' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: onyx-hmbird-test-image

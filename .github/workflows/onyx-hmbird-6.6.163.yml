@@ -1,0 +1,13 @@
+name: Onyx HMBIRD 6.6.163 build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/onyx-hmbird-probe.yml
+    with:
+      xmiport_kmi: true
