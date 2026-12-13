@@ -1103,7 +1103,7 @@ diff --git a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 new file mode 100644
 --- /dev/null
 +++ b/kernel/sched/hmbird/hmbird.c
-@@ -0,0 +1,4388 @@
+@@ -0,0 +1,4453 @@
 +// SPDX-License-Identifier: GPL-2.0
 +
 +/*
@@ -1115,6 +1115,7 @@ new file mode 100644
 + * Copyright (c) 2024 Taiyu Li
 + */
 +
++#include <linux/err.h>
 +#include <linux/notifier.h>
 +#include <linux/panic_notifier.h>
 +#include <linux/printk.h>
@@ -1399,7 +1400,7 @@ new file mode 100644
 +
 +#define HMBIRD_FATAL_INFO_FN(type, fmt, args...)				\
 +{										\
-+	char buf[MAX_FATAL_INFO];						\
++	char buf[MAX_FATAL_INFO] = {};					\
 +										\
 +	scnprintf(buf, MAX_FATAL_INFO, fmt, ##args);				\
 +	hmbird_err(HMBIRD_OPS_ERR, "type(%d) %s\n", type, buf);			\
@@ -4178,17 +4179,21 @@ new file mode 100644
 +		last_runnable = get_hmbird_ts(p)->runnable_at;
 +
 +		if (unlikely(time_after(jiffies,
-+				last_runnable + hmbird_watchdog_timeout)) || watchdog_enable) {
++				last_runnable + hmbird_watchdog_timeout)) ||
++		    READ_ONCE(watchdog_enable)) {
++			struct hmbird_dispatch_q *dsq = READ_ONCE(entity->dsq);
++			char info[MAX_FATAL_INFO];
 +			u32 dur_ms = jiffies_to_msecs(jiffies - last_runnable);
 +
++			/* Snapshot while the task is still on this runqueue. */
++			scnprintf(info, sizeof(info),
++				  "%-12.*s[%d] failed to run for %u.%03us, dsq=%llu, mask=%*pb",
++				  TASK_COMM_LEN, p->comm, p->pid,
++				  dur_ms / 1000, dur_ms % 1000, dsq ? dsq->id : 0,
++				  cpumask_pr_args(&p->cpus_mask));
 +			rq_unlock_irqrestore(rq, &rf);
 +			WRITE_ONCE(sw_type, HMBIRD_SWITCH_ERR_WDT);
-+			HMBIRD_FATAL_INFO_FN(HMBIRD_EXIT_ERROR_STALL,
-+					"%-12s[%d] failed to run for %u.%03us, dsq=%llu, mask=%*pb",
-+					p->comm, p->pid,
-+					dur_ms / 1000, dur_ms % 1000,
-+					get_hmbird_ts(p)->dsq ? get_hmbird_ts(p)->dsq->id : 0,
-+					cpumask_pr_args(&p->cpus_mask));
++			HMBIRD_FATAL_INFO_FN(HMBIRD_EXIT_ERROR_STALL, "%s", info);
 +			return 1;
 +		}
 +	}
@@ -4201,6 +4206,9 @@ new file mode 100644
 +	int cpu;
 +	bool timeout;
 +
++	if (hmbird_ops_disabling())
++		return;
++
 +	hmbird_watchdog_timestamp = jiffies;
 +
 +	for_each_online_cpu(cpu) {
@@ -4210,7 +4218,7 @@ new file mode 100644
 +
 +		cond_resched();
 +	}
-+	if (!timeout)
++	if (!timeout && !hmbird_ops_disabling())
 +		queue_delayed_work(system_unbound_wq, to_delayed_work(work),
 +						hmbird_watchdog_timeout / 2);
 +}
@@ -4647,9 +4655,15 @@ new file mode 100644
 +bool task_on_hmbird(struct task_struct *p)
 +{
 +	struct hmbird_entity *entity = get_hmbird_ts(p);
++	struct kthread_worker *helper;
 +
-+	return hmbird_enabled() && entity &&
-+		test_bit(ffs(HMBIRD_TASK_OPS_ENABLED), (unsigned long *)&entity->flags);
++	if (!hmbird_enabled() || !entity ||
++	    !test_bit(ffs(HMBIRD_TASK_OPS_ENABLED), (unsigned long *)&entity->flags))
++		return false;
++
++	/* Recovery must have native FIFO scheduling even when HMBIRD stalls. */
++	helper = READ_ONCE(hmbird_ops_helper);
++	return !helper || p != helper->task;
 +}
 +
 +static void __setscheduler_prio(struct task_struct *p, int prio)
@@ -4679,32 +4693,40 @@ new file mode 100644
 + */
 +#define HEARTBEAT_TIMEOUT		(msecs_to_jiffies(2500))
 +#define HEARTBEAT_CHECK_INTERVAL	(msecs_to_jiffies(1000))
++#define HEARTBEAT_EXPIRED_MSG		"can't detect heartbeat, disable ext"
 +static struct timer_list hb_timer;
 +static unsigned long next_hb;
++static bool hb_expired;
 +
-+void hb_timer_handler(struct timer_list *timer)
++static void schedule_hmbird_heartbeat_disable(void);
++
++static void hb_timer_handler(struct timer_list *timer)
 +{
-+	if (!heartbeat_enable)
++	if (hmbird_ops_enable_state() != HMBIRD_OPS_ENABLED)
++		return;
++
++	if (!READ_ONCE(heartbeat_enable))
 +		goto refill;
 +
-+	pr_info("<hmbird_sched>: enter timer.\n");
-+	if (heartbeat) {
-+		heartbeat = 0;
++	if (xchg(&heartbeat, 0))
 +		WRITE_ONCE(next_hb, jiffies + HEARTBEAT_TIMEOUT);
-+	}
 +
-+	/* can't detect heartbeat, disable ext. */
 +	if (time_after(jiffies, READ_ONCE(next_hb))) {
-+		WRITE_ONCE(sw_type, HMBIRD_SWITCH_ERR_HB);
-+		HMBIRD_FATAL_INFO_FN(HMBIRD_EXIT_ERROR_HEARTBEAT,
-+					"can't detect heartbeat, disable ext\n");
++		WRITE_ONCE(hb_expired, true);
++		printk_deferred(KERN_ERR "<hmbird_sched>type(%d) " HEARTBEAT_EXPIRED_MSG "\n",
++				HMBIRD_EXIT_ERROR_HEARTBEAT);
++		schedule_hmbird_heartbeat_disable();
++		return;
 +	}
 +refill:
-+	mod_timer(&hb_timer, jiffies + HEARTBEAT_CHECK_INTERVAL);
++	if (hmbird_ops_enable_state() == HMBIRD_OPS_ENABLED)
++		mod_timer(timer, jiffies + HEARTBEAT_CHECK_INTERVAL);
 +}
 +
 +static void hb_timer_start(void)
 +{
++	lockdep_assert_held(&hmbird_ops_enable_mutex);
++	WRITE_ONCE(next_hb, jiffies + HEARTBEAT_TIMEOUT);
 +	mod_timer(&hb_timer, jiffies + HEARTBEAT_CHECK_INTERVAL);
 +}
 +
@@ -4715,7 +4737,10 @@ new file mode 100644
 +
 +static void hb_timer_exit(void)
 +{
-+	del_timer(&hb_timer);
++	/* Wait for the callback before discarding expiry from this enable cycle. */
++	lockdep_assert_held(&hmbird_ops_enable_mutex);
++	timer_delete_sync(&hb_timer);
++	WRITE_ONCE(hb_expired, false);
 +}
 +
 +static bool check_and_disable_cpuhp(void)
@@ -4753,13 +4778,9 @@ new file mode 100644
 +{
 +	/* Publish the final state after the switch. */
 +	WRITE_ONCE(scx_enable, final_state);
-+	/* reset heartbeat*/
-+	WRITE_ONCE(next_hb, jiffies + HEARTBEAT_TIMEOUT);
 +
 +	if (final_state)
 +		hb_timer_start();
-+	else
-+		hb_timer_exit();
 +}
 +
 +/**
@@ -4792,24 +4813,29 @@ new file mode 100644
 +	return atomic_read(&non_hmbird_task);
 +}
 +
-+static void hmbird_ops_disable_workfn(struct kthread_work *work)
++static void hmbird_disable(bool from_heartbeat)
 +{
 +	struct hmbird_task_iter sti;
 +	struct task_struct *p;
 +	int cpu;
 +
-+	hmbird_switch_log(HMBIRD_SWITCH_PREP, 0, 0, "");
-+	cancel_delayed_work_sync(&hmbird_watchdog_work);
-+
 +	mutex_lock(&hmbird_ops_enable_mutex);
++	if (from_heartbeat) {
++		/* A manual disable may already have consumed this expiry. */
++		if (!READ_ONCE(hb_expired) ||
++		    hmbird_ops_enable_state() != HMBIRD_OPS_ENABLED)
++			goto unlock;
++		WRITE_ONCE(sw_type, HMBIRD_SWITCH_ERR_HB);
++		printk_deferred(KERN_INFO "onyx_hmbird: heartbeat rollback begin\n");
++	}
++
++	hmbird_switch_log(HMBIRD_SWITCH_PREP, 0, 0, "");
 +	switch (hmbird_ops_set_enable_state(HMBIRD_OPS_DISABLING)) {
 +	case HMBIRD_OPS_DISABLED:
 +		WARN_ON_ONCE(hmbird_ops_set_enable_state(HMBIRD_OPS_DISABLED) !=
 +					HMBIRD_OPS_DISABLING);
 +		hmbird_switch_log(HMBIRD_DISABLED, 0, 0, "already disabled");
-+		scheduler_switch_done(false);
-+		mutex_unlock(&hmbird_ops_enable_mutex);
-+		return;
++		goto unlock;
 +	case HMBIRD_OPS_PREPPING:
 +		fallthrough;
 +	case HMBIRD_OPS_DISABLING:
@@ -4820,6 +4846,8 @@ new file mode 100644
 +	case HMBIRD_OPS_ENABLED:
 +		break;
 +	}
++
++	hb_timer_exit();
 +
 +	/* kick all CPUs to restore ticks */
 +	for_each_possible_cpu(cpu)
@@ -4865,20 +4893,55 @@ new file mode 100644
 +	percpu_up_write(&hmbird_fork_rwsem);
 +	cpus_read_unlock();
 +
++	/* A running watchdog worker can now finish on the native scheduler. */
++	cancel_delayed_work_sync(&hmbird_watchdog_work);
++
 +	if (slim_walt_ctrl)
 +		slim_walt_enable(false);
 +
++	hmbird_switch_log(HMBIRD_DISABLED, 1, 0, "");
++	scheduler_switch_done(false);
 +	WARN_ON_ONCE(hmbird_ops_set_enable_state(HMBIRD_OPS_DISABLED) !=
 +		HMBIRD_OPS_DISABLING);
 +
 +	mutex_unlock(&hmbird_ops_enable_mutex);
-+
-+	hmbird_switch_log(HMBIRD_DISABLED, 1, 0, "");
-+	scheduler_switch_done(false);
 +	reenable_cpuhp();
++
++	if (from_heartbeat) {
++		char info[MAX_FATAL_INFO] = HEARTBEAT_EXPIRED_MSG;
++
++		printk_deferred(KERN_INFO "onyx_hmbird: heartbeat rollback complete\n");
++		exceps_update(md_info, HMBIRD_OPS_ERR, jiffies);
++		trace_hmbird_fatal_info(HMBIRD_EXIT_ERROR_HEARTBEAT, READ_ONCE(partial_enable),
++				      READ_ONCE(l_need_rescue), READ_ONCE(b_need_rescue), info);
++	}
++	return;
++
++unlock:
++	mutex_unlock(&hmbird_ops_enable_mutex);
++}
++
++static void hmbird_ops_disable_workfn(struct kthread_work *work)
++{
++	hmbird_disable(false);
++}
++
++static void hmbird_heartbeat_disable_workfn(struct kthread_work *work)
++{
++	hmbird_disable(true);
 +}
 +
 +static DEFINE_KTHREAD_WORK(hmbird_ops_disable_work, hmbird_ops_disable_workfn);
++static DEFINE_KTHREAD_WORK(hmbird_heartbeat_disable_work, hmbird_heartbeat_disable_workfn);
++
++static void schedule_hmbird_heartbeat_disable(void)
++{
++	struct kthread_worker *helper = READ_ONCE(hmbird_ops_helper);
++
++	/* Use the same helper that handles manual disable. */
++	if (helper && kthread_queue_work(helper, &hmbird_heartbeat_disable_work))
++		printk_deferred(KERN_INFO "onyx_hmbird: heartbeat rollback queued\n");
++}
 +
 +static void schedule_hmbird_ops_disable_work(void)
 +{
@@ -4912,7 +4975,7 @@ new file mode 100644
 +	struct kthread_worker *helper;
 +
 +	helper = kthread_create_worker(KTW_FREEZABLE, name);
-+	if (helper)
++	if (!IS_ERR(helper))
 +		sched_set_fifo(helper->task);
 +	return helper;
 +}
@@ -4965,19 +5028,21 @@ new file mode 100644
 +	hmbird_switch_log(HMBIRD_SWITCH_PREP, 0, 1, "");
 +	mutex_lock(&hmbird_ops_enable_mutex);
 +
-+	if (!hmbird_ops_helper) {
-+		printk_deferred(KERN_INFO "onyx_hmbird: creating enable helper\n");
-+		WRITE_ONCE(hmbird_ops_helper,
-+				hmbird_create_rt_helper("hmbird_ops_helper"));
-+		if (!hmbird_ops_helper) {
-+			ret = -ENOMEM;
-+			goto err_unlock;
-+		}
-+	}
-+
 +	if (hmbird_ops_enable_state() != HMBIRD_OPS_DISABLED) {
 +		ret = -EBUSY;
 +		goto err_unlock;
++	}
++
++	if (!hmbird_ops_helper) {
++		struct kthread_worker *helper;
++
++		printk_deferred(KERN_INFO "onyx_hmbird: creating enable helper\n");
++		helper = hmbird_create_rt_helper("hmbird_ops_helper");
++		if (IS_ERR(helper)) {
++			ret = PTR_ERR(helper);
++			goto err_unlock;
++		}
++		WRITE_ONCE(hmbird_ops_helper, helper);
 +	}
 +
 +	WARN_ON_ONCE(hmbird_ops_set_enable_state(HMBIRD_OPS_PREPPING) !=
@@ -5103,16 +5168,17 @@ new file mode 100644
 +	}
 +
 +	cpus_read_unlock();
-+	mutex_unlock(&hmbird_ops_enable_mutex);
 +	hmbird_switch_log(HMBIRD_ENABLED, 1, 1, "");
 +	scheduler_switch_done(true);
++	mutex_unlock(&hmbird_ops_enable_mutex);
 +
 +	return 0;
 +
 +err_unlock:
++	if (hmbird_ops_enable_state() == HMBIRD_OPS_DISABLED)
++		hmbird_switch_log(HMBIRD_DISABLED, 0, 1, "err_unlock");
 +	mutex_unlock(&hmbird_ops_enable_mutex);
-+	hmbird_switch_log(HMBIRD_DISABLED, 0, 1, "err_unlock");
-+	scheduler_switch_done(false);
++	reenable_cpuhp();
 +	return ret;
 +
 +err_disable_unlock:
@@ -5124,7 +5190,6 @@ new file mode 100644
 +	hmbird_ops_disable();
 +	kthread_flush_work(&hmbird_ops_disable_work);
 +	hmbird_switch_log(HMBIRD_DISABLED, 0, 1, "err_disable");
-+	scheduler_switch_done(false);
 +	return ret;
 +}
 +
@@ -5738,7 +5803,7 @@ diff --git a/kernel/sched/hmbird/hmbird_sched_proc.c b/kernel/sched/hmbird/hmbir
 new file mode 100644
 --- /dev/null
 +++ b/kernel/sched/hmbird/hmbird_sched_proc.c
-@@ -0,0 +1,618 @@
+@@ -0,0 +1,620 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Copyright (C) 2024 Oplus. All rights reserved.
@@ -5844,16 +5909,18 @@ new file mode 100644
 +				   size_t count, loff_t *ppos)
 +{
 +	int *pval = (int *)pde_data(file_inode(file));
++	int val;
 +
-+	if (set_proc_buf_val(file, buf, count, pval))
++	if (set_proc_buf_val(file, buf, count, &val))
 +		return -EFAULT;
 +
++	WRITE_ONCE(*pval, val);
 +	return count;
 +}
 +
 +static int hmbird_common_show(struct seq_file *m, void *v)
 +{
-+	seq_printf(m, "%d\n", *(int *) m->private);
++	seq_printf(m, "%d\n", READ_ONCE(*(int *)m->private));
 +	return 0;
 +}
 +
