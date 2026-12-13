@@ -26,7 +26,7 @@ def read_kernel_exports(path, *, include_modular=False):
     return exports
 
 
-def compare(inventory, baseline, candidate, *, include_modular=False):
+def compare(inventory, baseline, candidate, *, include_modular=False, strict=False):
     users = defaultdict(dict)
     ramdisk_providers = defaultdict(list)
     for path, module in inventory.items():
@@ -42,8 +42,10 @@ def compare(inventory, baseline, candidate, *, include_modular=False):
     if not relevant:
         raise ValueError(f'Vendor inventory has no overlap with ACK {scope} exports')
     print(f'versioned_vendor_symbols={len(users)} overlapping_{scope}_exports={len(relevant)}')
-    print(f'outside_both_{scope}_export_tables={len(users) - len(relevant)} '
-          f'with_ramdisk_provider={sum(symbol in ramdisk_providers for symbol in users.keys() - relevant)}')
+    outside_build = users.keys() - relevant
+    missing_provider = outside_build - ramdisk_providers.keys()
+    print(f'outside_both_{scope}_export_tables={len(outside_build)} '
+          f'with_ramdisk_provider={len(outside_build) - len(missing_provider)}')
     regressions = preexisting = 0
     for symbol in sorted(relevant):
         before = baseline.get(symbol)
@@ -65,7 +67,11 @@ def compare(inventory, baseline, candidate, *, include_modular=False):
             print(f'{status} {symbol} stock={expected:#010x} base={before_text} '
                   f'candidate={after_text} module={module}')
     print(f'regressions_or_changed_mismatches={regressions} preexisting_mismatches={preexisting}')
-    return 1 if regressions else 0
+    if strict:
+        for symbol in sorted(missing_provider):
+            print(f'NO_PROVIDER {symbol}')
+        print(f'inventory_modules={len(inventory)} versioned_imports_without_provider={len(missing_provider)}')
+    return int(bool(regressions or (strict and (preexisting or missing_provider))))
 
 
 def main():
@@ -75,11 +81,13 @@ def main():
     parser.add_argument('candidate', type=Path)
     parser.add_argument('--include-modular', action='store_true',
                         help='Also check exports from modules built by ACK')
+    parser.add_argument('--strict', action='store_true',
+                        help='Also fail on preexisting mismatches or versioned imports without a provider')
     args = parser.parse_args()
     return compare(json.loads(args.inventory.read_text(encoding='utf-8')),
                    read_kernel_exports(args.baseline, include_modular=args.include_modular),
                    read_kernel_exports(args.candidate, include_modular=args.include_modular),
-                   include_modular=args.include_modular)
+                   include_modular=args.include_modular, strict=args.strict)
 
 
 if __name__ == '__main__':
