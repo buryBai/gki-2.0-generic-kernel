@@ -6,6 +6,7 @@ GKI 2.0 内核，以 AnyKernel3 **只替换 `boot`** 的方式提供，不动机
 - 原始内核仓库：[fulu9178/gki-2.0-generic-kernel](https://github.com/fulu9178/gki-2.0-generic-kernel)
 - 本仓库：换新基线、补丁集精简到 4 个、加入 root / 隐藏 / 内存 / IO / 网络 / 文件系统增强，并重做 AK3 打包
 - 当前版本：**BORE 4.1.1 + ADIOS 4**
+- Onyx 实验构建的开启、调校和构建方法见 [风驰 HMBIRD](#风驰-hmbird)
 
 ---
 
@@ -203,10 +204,77 @@ fastboot flash boot_b boot_backup.img
 
 ---
 
+## 风驰 HMBIRD
+
+### 在 Kernel Tuner 中开启和调校
+
+风驰使用 HMBIRD CPU 调度器。使用前请确认 Onyx（Redmi Turbo 4 Pro）当前运行的内核启用了
+`CONFIG_HMBIRD_SCHED=y`，且 Kernel Tuner 有 root 权限访问 `/proc/hmbird_sched/`。
+内核侧实现见 [HMBIRD 补丁](onyx-fengchi-check/onyx-hmbird-wip.patch)。
+
+1. 在 SukiSU-Nova 中打开 **Kernel Tuner → 风驰**，点右上角 **刷新**。
+2. 点 **开启风驰**，刷新后确认状态为 **已开启**，并查看「开机服务正在喂心跳」和最近一次心跳时间。需要停用时点 **关闭风驰**。
+3. 在 **抢占策略** 中选择所需策略，初次使用可选 **默认策略**。点 **应用抢占策略**，在「当前使用…」一行确认已生效的策略。
+4. 设置 **让步优化** 的开关、**算法帧率** 和 **余量（μs）**，点 **应用让步优化**，以下方的当前值为准。界面示例为「开启 · 120 FPS · 50 μs」。这里的 FPS 用于计算让步算法的帧周期，余量按微秒填写。
+
+开关和调校仅在本次启动生效。重启后点 **刷新** 确认状态和参数。启用心跳检查时，
+开机服务需要持续发送心跳，心跳超时会触发内核关闭风驰。
+
+#### 使用 ADB 核对当前值
+
+```sh
+adb shell "su -c 'cat /proc/hmbird_sched/scx_enable'"
+adb shell "su -c 'cat /proc/hmbird_sched/hmbird_preempt_policy'"
+adb shell "su -c 'cat /proc/hmbird_sched/yield_opt'"
+```
+
+`scx_enable` 返回 `1` 表示已开启，`0` 表示已关闭。`yield_opt` 输出中的 `headroom`
+以 5 μs 为单位，`headroom=10` 对应界面的 `50 μs`。
+
+### GitHub Actions 构建与 KMI 检查
+
+在 **Actions** 页选择工作流，再点 **Run workflow**。
+
+- **Onyx HMBIRD compile probe** 默认只编译关键目标文件。勾选 `full_kmi` 后会构建基线和补丁内核，将其导出符号 CRC 与 vendor ramdisk 模块清单比对，并归档调度器结构体布局报告。[工作流](.github/workflows/onyx-hmbird-probe.yml)
+- **Onyx HMBIRD 6.6.163 build** 会执行完整构建，并按 X-MiPort OS4.0.36 的模块清单进行严格检查。补丁引入或改变的 CRC 不匹配、已有的 CRC 不匹配，以及找不到提供者的版本化符号都会使检查失败。[工作流](.github/workflows/onyx-hmbird-6.6.163.yml)
+
+在 **Artifacts** 中下载 `onyx-hmbird-compile-probe` 查看日志、配置和已生成的报告。
+完整流程成功后，`onyx-hmbird-test-image` 提供裸 ARM64 `Image` 和 `Image.sha256`。
+上机前需将 `Image` 封装进与目标机型及 ROM 匹配的启动镜像。
+
+### 本地构建
+
+在 Linux 上安装工作流所列依赖（包括 Clang 18、LLD、LLVM 和 `dwarves`）。将
+`unmoved21/android_kernel_xiaomi_onyx` 检出到与本仓库同级的 `../ack-src`，固定到提交
+`75935bb82f02aecb14e6ff43ac03116b7a6a4242`。脚本会在源码目录应用补丁，每次运行需准备干净的检出和独立的输出目录。
+
+从本仓库根目录运行完整构建。将 `FULL_KMI` 改为 `0` 可只编译关键目标文件。
+
+```bash
+FULL_KMI=1 bash onyx-fengchi-check/build-probe.sh ../ack-src ../hmbird-out
+```
+
+完整构建会生成 `kmi-report.txt` 和裸 `Image`。构建完成后可运行下列命令，
+比对调度器结构体布局并执行 X-MiPort 模块清单的严格检查。
+
+```bash
+hmbird_out=../hmbird-out
+
+bash onyx-fengchi-check/compare_sched_layout.sh \
+  "$hmbird_out/kmi-baseline/vmlinux" "$hmbird_out/vmlinux" "$hmbird_out/layout"
+
+python3 onyx-fengchi-check/compare_vendor_kmi.py --include-modular --strict \
+  onyx-fengchi-check/onyx-miport-vendor-kmi.json \
+  "$hmbird_out/kmi-baseline/Module.symvers" "$hmbird_out/Module.symvers"
+```
+
+---
+
 ## 文档
 
 - [BORE-BUILD.md](BORE-BUILD.md)：BORE 4.1.1 的参数、行为变化、真机验证与调参
 - [KERNEL-CHANGES.md](KERNEL-CHANGES.md)：完整改动清单与配置
+- HMBIRD 编译探针与 KMI 清单见 [onyx-fengchi-check](onyx-fengchi-check/)
 
 ---
 
