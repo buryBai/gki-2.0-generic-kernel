@@ -797,7 +797,37 @@ diff --git a/kernel/sched/core.c b/kernel/sched/core.c
  }
  
  u64 to_ratio(u64 period, u64 runtime)
-@@ -5839,17 +5902,28 @@
+@@ -5263,6 +5326,29 @@
+ {
+ }
+ 
++#endif
++
++#ifdef CONFIG_HMBIRD_SCHED
++void hmbird_task_rq_unlock(struct rq *rq, struct task_struct *p,
++			   struct rq_flags *rf)
++	__releases(rq->lock)
++	__releases(p->pi_lock)
++{
++	struct balance_callback *head;
++
++	lockdep_assert_held(&hmbird_tasks_lock);
++	lockdep_assert_irqs_disabled();
++
++	head = splice_balance_callbacks(rq);
++	task_rq_unlock(rq, p, rf);
++	if (!head)
++		return;
++
++	/* RT/DL balance callbacks may drop rq->lock or take another rq lock. */
++	spin_unlock(&hmbird_tasks_lock);
++	balance_callbacks(rq, head);
++	spin_lock(&hmbird_tasks_lock);
++}
+ #endif
+ 
+ static inline void
+@@ -5839,17 +5925,28 @@
  	if (sched_feat(LATENCY_WARN) && resched_latency)
  		resched_latency_warn(cpu, resched_latency);
  
@@ -828,7 +858,7 @@ diff --git a/kernel/sched/core.c b/kernel/sched/core.c
  }
  
  #ifdef CONFIG_NO_HZ_FULL
-@@ -6151,7 +6225,19 @@
+@@ -6151,7 +6248,19 @@
  	 * We can terminate the balance pass as soon as we know there is
  	 * a runnable task of @class priority or higher.
  	 */
@@ -848,7 +878,7 @@ diff --git a/kernel/sched/core.c b/kernel/sched/core.c
  		if (class->balance(rq, prev, rf))
  			break;
  	}
-@@ -6169,6 +6255,10 @@
+@@ -6169,6 +6278,10 @@
  	const struct sched_class *class;
  	struct task_struct *p;
  
@@ -859,7 +889,7 @@ diff --git a/kernel/sched/core.c b/kernel/sched/core.c
  	/*
  	 * Optimization: we know that if all tasks are in the fair class we can
  	 * call that function directly, but only if the @prev task wasn't of a
-@@ -6195,9 +6285,17 @@
+@@ -6195,9 +6308,17 @@
  	put_prev_task_balance(rq, prev, rf);
  
  	for_each_class(class) {
@@ -878,7 +908,7 @@ diff --git a/kernel/sched/core.c b/kernel/sched/core.c
  	}
  
  	BUG(); /* The idle class should always have a runnable task. */
-@@ -6888,6 +6986,10 @@
+@@ -6888,6 +7009,10 @@
  		psi_sched_switch(prev, next, !task_on_rq_queued(prev));
  
  		trace_sched_switch(sched_mode & SM_MASK_PREEMPT, prev, next, prev_state);
@@ -889,7 +919,7 @@ diff --git a/kernel/sched/core.c b/kernel/sched/core.c
  
  		/* Also unlocks the rq: */
  		rq = context_switch(rq, prev, next, &rf);
-@@ -7218,13 +7320,24 @@
+@@ -7218,13 +7343,24 @@
  
  static void __setscheduler_prio(struct task_struct *p, int prio)
  {
@@ -914,7 +944,7 @@ diff --git a/kernel/sched/core.c b/kernel/sched/core.c
  	p->prio = prio;
  	trace_android_rvh_setscheduler_prio(p);
  }
-@@ -7886,6 +7999,9 @@
+@@ -7886,6 +8022,9 @@
  	int queue_flags = DEQUEUE_SAVE | DEQUEUE_MOVE | DEQUEUE_NOCLOCK;
  	struct rq *rq;
  	bool cpuset_locked = false;
@@ -924,7 +954,7 @@ diff --git a/kernel/sched/core.c b/kernel/sched/core.c
  
  	/* The pi code expects interrupts enabled */
  	BUG_ON(pi && in_interrupt());
-@@ -7951,6 +8067,9 @@
+@@ -7951,6 +8090,9 @@
  	 * To be able to change p->policy safely, the appropriate
  	 * runqueue lock must be held.
  	 */
@@ -934,7 +964,7 @@ diff --git a/kernel/sched/core.c b/kernel/sched/core.c
  	rq = task_rq_lock(p, &rf);
  	update_rq_clock(rq);
  
-@@ -7961,6 +8080,12 @@
+@@ -7961,6 +8103,12 @@
  		retval = -EINVAL;
  		goto unlock;
  	}
@@ -947,7 +977,7 @@ diff --git a/kernel/sched/core.c b/kernel/sched/core.c
  
  	/*
  	 * If not changing anything there's no need to proceed further,
-@@ -8018,6 +8143,9 @@
+@@ -8018,6 +8166,9 @@
  	if (unlikely(oldpolicy != -1 && oldpolicy != p->policy)) {
  		policy = oldpolicy = -1;
  		task_rq_unlock(rq, p, &rf);
@@ -957,7 +987,7 @@ diff --git a/kernel/sched/core.c b/kernel/sched/core.c
  		if (cpuset_locked)
  			cpuset_unlock();
  		goto recheck;
-@@ -8086,6 +8214,9 @@
+@@ -8086,6 +8237,9 @@
  	preempt_disable();
  	head = splice_balance_callbacks(rq);
  	task_rq_unlock(rq, p, &rf);
@@ -967,7 +997,7 @@ diff --git a/kernel/sched/core.c b/kernel/sched/core.c
  
  	if (pi) {
  		if (cpuset_locked)
-@@ -8101,6 +8232,9 @@
+@@ -8101,6 +8255,9 @@
  
  unlock:
  	task_rq_unlock(rq, p, &rf);
@@ -977,7 +1007,7 @@ diff --git a/kernel/sched/core.c b/kernel/sched/core.c
  	if (cpuset_locked)
  		cpuset_unlock();
  	return retval;
-@@ -8798,6 +8932,10 @@
+@@ -8798,6 +8955,10 @@
  	long skip = 0;
  
  	trace_android_rvh_before_do_sched_yield(&skip);
@@ -988,7 +1018,7 @@ diff --git a/kernel/sched/core.c b/kernel/sched/core.c
  	if (skip)
  		return;
  
-@@ -9322,6 +9460,9 @@
+@@ -9322,6 +9483,9 @@
  	case SCHED_NORMAL:
  	case SCHED_BATCH:
  	case SCHED_IDLE:
@@ -998,7 +1028,7 @@ diff --git a/kernel/sched/core.c b/kernel/sched/core.c
  		ret = 0;
  		break;
  	}
-@@ -9349,6 +9490,9 @@
+@@ -9349,6 +9513,9 @@
  	case SCHED_NORMAL:
  	case SCHED_BATCH:
  	case SCHED_IDLE:
@@ -1008,7 +1038,7 @@ diff --git a/kernel/sched/core.c b/kernel/sched/core.c
  		ret = 0;
  	}
  	return ret;
-@@ -10233,8 +10377,13 @@
+@@ -10233,8 +10400,13 @@
  	int i;
  
  	/* Make sure the linker didn't screw up */
@@ -1024,7 +1054,7 @@ diff --git a/kernel/sched/core.c b/kernel/sched/core.c
  	       &rt_sched_class   != &dl_sched_class + 1);
  #ifdef CONFIG_SMP
  	BUG_ON(&dl_sched_class != &stop_sched_class + 1);
-@@ -10410,6 +10559,9 @@
+@@ -10410,6 +10582,9 @@
  	balance_push_set(smp_processor_id(), false);
  #endif
  	init_sched_fair_class();
@@ -1034,7 +1064,7 @@ diff --git a/kernel/sched/core.c b/kernel/sched/core.c
  
  	psi_init();
  
-@@ -10880,6 +11032,9 @@
+@@ -10880,6 +11055,9 @@
  	struct task_group *tg = css_tg(css);
  	struct task_group *parent = css_tg(css->parent);
  
@@ -1073,7 +1103,7 @@ diff --git a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 new file mode 100644
 --- /dev/null
 +++ b/kernel/sched/hmbird/hmbird.c
-@@ -0,0 +1,4384 @@
+@@ -0,0 +1,4388 @@
 +// SPDX-License-Identifier: GPL-2.0
 +
 +/*
@@ -2763,10 +2793,9 @@ new file mode 100644
 + * @iter must eventually be exited with hmbird_task_iter_exit().
 + *
 + * hmbird_tasks_lock may be released between this and the first next() call or
-+ * between any two next() calls. If hmbird_tasks_lock is released between two
-+ * next() calls, the caller is responsible for ensuring that the task being
-+ * iterated remains accessible either through RCU read lock or obtaining a
-+ * reference count.
++ * between any two next() calls. The locked iterator can also drop it briefly
++ * when releasing a task to run balance callbacks. To keep using a returned
++ * task across an unlocked interval, the caller must protect its lifetime.
 + *
 + * All tasks which existed when the iteration started are guaranteed to be
 + * visited as long as they still exist.
@@ -2778,6 +2807,18 @@ new file mode 100644
 +	iter->cursor = (struct hmbird_entity){ .flags = HMBIRD_TASK_CURSOR };
 +	list_add(&iter->cursor.tasks_node, &hmbird_tasks);
 +	iter->locked = NULL;
++}
++
++static void hmbird_task_iter_unlock(struct hmbird_task_iter *iter)
++{
++	struct task_struct *p = iter->locked;
++
++	if (!p)
++		return;
++
++	/* The task can exit while the list lock is dropped. Keep the cursor. */
++	iter->locked = NULL;
++	hmbird_task_rq_unlock(iter->rq, p, &iter->rf);
 +}
 +
 +/**
@@ -2793,11 +2834,7 @@ new file mode 100644
 +	struct list_head *cursor = &iter->cursor.tasks_node;
 +
 +	lockdep_assert_held(&hmbird_tasks_lock);
-+
-+	if (iter->locked) {
-+		task_rq_unlock(iter->rq, iter->locked, &iter->rf);
-+		iter->locked = NULL;
-+	}
++	hmbird_task_iter_unlock(iter);
 +
 +	if (list_empty(cursor))
 +		return;
@@ -2862,10 +2899,7 @@ new file mode 100644
 +{
 +	struct task_struct *p;
 +
-+	if (iter->locked) {
-+		task_rq_unlock(iter->rq, iter->locked, &iter->rf);
-+		iter->locked = NULL;
-+	}
++	hmbird_task_iter_unlock(iter);
 +
 +	p = hmbird_task_iter_next_filtered(iter);
 +	if (!p)
@@ -7407,7 +7441,7 @@ diff --git a/kernel/sched/hmbird.h b/kernel/sched/hmbird.h
 new file mode 100644
 --- /dev/null
 +++ b/kernel/sched/hmbird.h
-@@ -0,0 +1,339 @@
+@@ -0,0 +1,345 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * HMBIRD scheduler class
@@ -7652,6 +7686,12 @@ new file mode 100644
 +int hmbird_check_setscheduler(struct task_struct *p, int policy);
 +bool hmbird_can_stop_tick(struct rq *rq);
 +void init_sched_hmbird_class(void);
++
++/* May drop hmbird_tasks_lock while draining callbacks. IRQs stay disabled. */
++void hmbird_task_rq_unlock(struct rq *rq, struct task_struct *p,
++			   struct rq_flags *rf)
++	__releases(rq->lock)
++	__releases(p->pi_lock);
 +
 +void hmbird_ops_exit(void);
 +#define hmbird_ops_error(fmt, ...)						\
