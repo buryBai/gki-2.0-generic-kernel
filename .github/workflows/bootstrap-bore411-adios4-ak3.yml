@@ -23,7 +23,7 @@ jobs:
       ADIOS_PATCH_URL: https://github.com/brokestar233/android_kernel_common_oneplus_sm8750/commit/21a2f5acd267b59caf06620a38df69aef9b6483e.patch
       KBUILD_BUILD_USERNAME: gki
       KBUILD_BUILD_HOSTNAME: gki-bore411-adios4
-      KBUILD_BUILD_VERSION: '1'
+      KBUILD_BUILD_VERSION: ${{ inputs.hmbird && '2' || '1' }}
       KBUILD_BUILD_TIMESTAMP: 'Thu Jan  1 00:00:00 UTC 1970'
       SUSFS: '1'
       FEATURES: '3'
