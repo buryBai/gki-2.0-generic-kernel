@@ -42,6 +42,7 @@ KPM="${KPM:-0}"
 SUSFS="${SUSFS:-0}"
 FEATURES="${FEATURES:-0}"
 FEATURE_ADIOS4="${FEATURE_ADIOS4:-0}"
+FEATURE_HMBIRD="${FEATURE_HMBIRD:-0}"
 JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
 LOCALVERSION="${LOCALVERSION:--android15-8-ksu-4k}"
 USE_AFDO="${USE_AFDO:-1}"
@@ -97,6 +98,15 @@ case "$FEATURE_ADIOS4" in
     *) FEATURE_ADIOS4=0 ;;
 esac
 case "$USE_AFDO" in 1|true|TRUE|yes|y) USE_AFDO=1 ;; *) USE_AFDO=0 ;; esac
+case "$FEATURE_HMBIRD" in
+    0) ;;
+    1)
+        [ -z "$IMAGE_ONLY" ] || die "风驰构建需要从源码编译，不能使用 --image"
+        [ "${FEATURE_BORE:-0}:${BORE_DEFAULT:-0}:$FEATURE_ADIOS4:$FEATURES" = 1:1:1:3 ] \
+            || die "此风驰补丁基于默认启用 BORE 4.1.1 的 ADIOS4 构建"
+        ;;
+    *) die "FEATURE_HMBIRD 必须为 0 或 1" ;;
+esac
 
 detect_release() {
     local f="$1" v=""
@@ -349,6 +359,10 @@ build_config() {
         "$KERNEL_SRC/scripts/config" --file "$cfg" -d KPM
     fi
 
+    if [ "$FEATURE_HMBIRD" = 1 ]; then
+        "$KERNEL_SRC/scripts/config" --file "$cfg" -e HMBIRD_SCHED
+    fi
+
     if ! command -v pahole >/dev/null 2>&1 && [ ! -x "$GKI_ROOT/kbt/linux-x86/bin/pahole" ]; then
         warn "没找到 pahole：关闭 CONFIG_DEBUG_INFO_BTF（不影响 KSU，只少了 BTF）"
         "$KERNEL_SRC/scripts/config" --file "$cfg" -d DEBUG_INFO_BTF
@@ -432,6 +446,11 @@ check_config() {
     fi
 
     [ "$bad" = 0 ] || die "内核配置不满足 SukiSU-Nova 要求（见上）"
+
+    if [ "$FEATURE_HMBIRD" = 1 ]; then
+        grep -Fxq 'CONFIG_HMBIRD_SCHED=y' "$cfg" || die "风驰 Kconfig 依赖不满足"
+        grep -Fxq 'CONFIG_MODVERSIONS=y' "$cfg" || die "缺少模块 CRC"
+    fi
 
     info "CONFIG_LOCALVERSION=$(grep '^CONFIG_LOCALVERSION=' "$cfg" | cut -d'"' -f2)"
 }
@@ -577,6 +596,11 @@ fi
 
 if [ -n "${COMMON_SOURCE_MANIFEST:-}" ]; then
     python3 "$REPO_ROOT/bore/source-manifest.py" "$KERNEL_SRC" > "$COMMON_SOURCE_MANIFEST"
+    if [ "$FEATURE_HMBIRD" = 1 ]; then
+        printf '%s  %s\n' 47fb9c7780209128cd4616e135d4196956e17a383891fdb02e30ad270a0b66ae \
+            "$COMMON_SOURCE_MANIFEST" | sha256sum -c - \
+            || die "BORE 和风驰应用前的源码与原版 AK3 不一致"
+    fi
 fi
 if [ "${FEATURE_BORE:-0}" = 1 ]; then
     bore_patch="${BORE_PATCH:-$REPO_ROOT/bore/android15-6.6-bore.patch}"
@@ -602,6 +626,13 @@ if [ "${FEATURE_BORE:-0}" = 1 ]; then
             || die "BORE 默认值改写失败：fair.c 里没找到 sched_bore 定义"
     fi
     info "BORE 默认值 = ${BORE_DEFAULT:-0}"
+fi
+
+if [ "$FEATURE_HMBIRD" = 1 ]; then
+    hmbird_patch="$REPO_ROOT/bore/onyx-hmbird-heartbeat-bore411.patch"
+    log "应用 Onyx HMBIRD 心跳回退补丁"
+    git -C "$KERNEL_SRC" apply --check --whitespace=error "$hmbird_patch"
+    git -C "$KERNEL_SRC" apply --whitespace=error "$hmbird_patch"
 fi
 
 prepare_make_common

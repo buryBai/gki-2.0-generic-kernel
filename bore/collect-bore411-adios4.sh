@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 set -euxo pipefail
 
-[[ ${VARIANT:-} == bore411-adios4 ]]
+case "${VARIANT:-}:${FEATURE_HMBIRD:-0}" in
+    bore411-adios4:0|bore411-adios4-hmbird:1) ;;
+    *) echo 'Inconsistent BORE/ADIOS4 build variant' >&2; exit 1 ;;
+esac
 : "${ACK_COMMIT:?Set ACK_COMMIT}"
 : "${GKI_ROOT:?Set GKI_ROOT}"
 out=${OUT_DIR:-$GKI_ROOT/out}
@@ -13,7 +16,7 @@ mkdir -p evidence
 shopt -s nullglob
 packages=("$dist"/AK3_*.zip)
 [[ ${#packages[@]} == 1 ]] || { echo 'Expected exactly one AK3 zip' >&2; exit 1; }
-package=evidence/AK3_GKI_6.6.163-bore411-adios4.zip
+package="evidence/AK3_GKI_6.6.163-$VARIANT.zip"
 cp -- "${packages[0]}" "$package"
 cp -- "$image" evidence/Image
 cp -- "$out/.config" evidence/kernel.config
@@ -37,7 +40,7 @@ grep -Fxq '#define ADIOS_VERSION "4.0.0-rc1"' "$src/block/adios.c"
 for config in ARM64 ARM64_4K_PAGES NET_SCH_CAKE EROFS_FS_ZIP_ZSTD ZRAM_WRITEBACK ANDROID_KABI_RESERVE KSU KSU_SUSFS MQ_IOSCHED_ADIOS CRYPTO_LZ4KD TCP_CONG_BBR3 KSM; do
     grep -Fx "CONFIG_$config=y" evidence/kernel.config
 done
-python3 - "$package" <<'PY'
+python3 - "$package" "${FEATURE_HMBIRD:-0}" <<'PY'
 import gzip
 import re
 import sys
@@ -51,6 +54,10 @@ assert release == b'6.6.163-android15-8-bore411-adios4-4k', release
 assert b'Linux version ' + release + b' ' in image, 'Kernel release mismatch'
 for marker in (b'sched_bore', b'sched_burst_penalty_scale', b'sched_burst_cache_lifetime', b'4.0.0-rc1'):
     assert marker + b'\0' in image, f'Missing Image marker: {marker!r}'
+if sys.argv[2] == '1':
+    assert b'(gki@gki-bore411-adios4-hmbird)' in image, 'Wrong HMBIRD build banner'
+    for marker in (b'hmbird_sched', b'scx_enable', b'onyx_hmbird=', b'onyx_hmbird: heartbeat rollback complete\n'):
+        assert marker + b'\0' in image, f'Missing HMBIRD marker: {marker!r}'
 start = image.index(b'IKCFG_ST') + len(b'IKCFG_ST')
 end = image.index(b'IKCFG_ED', start)
 embedded = gzip.decompress(image[start:end])
@@ -63,6 +70,16 @@ with ZipFile(sys.argv[1]) as package:
     for name in ('anykernel.sh', 'tools/magiskboot', 'META-INF/com/google/android/update-binary'):
         assert package.getinfo(name).external_attr >> 16 & 0o111, f'{name} lacks executable permissions'
 PY
+extra_evidence=()
+if [[ ${FEATURE_HMBIRD:-0} == 1 ]]; then
+    grep -Fxq 'CONFIG_HMBIRD_SCHED=y' evidence/kernel.config
+    grep -Fxq 'CONFIG_MODVERSIONS=y' evidence/kernel.config
+    if ! python3 onyx-fengchi-check/verify_bore_hmbird_kmi.py evidence/vmlinux.symvers > evidence/onyx-kmi.txt; then
+        echo 'Onyx KMI comparison failed. See evidence/onyx-kmi.txt.' >&2
+        exit 1
+    fi
+    extra_evidence+=(onyx-kmi.txt)
+fi
 {
     printf 'ACK_COMMIT=%s\n' "$ACK_COMMIT"
     printf 'KSU_REF=%s\nSUSFS_REF=%s\nLZ4K_RAW=%s\nBBR3_PATCH_URL=%s\nADIOS_PATCH_URL=%s\n' \
@@ -83,13 +100,18 @@ PY
     if [[ ${FEATURE_ADIOS4:-0} == 1 ]]; then
         sha256sum bore/adios4-ack-6.6.patch
     fi
+    if [[ ${FEATURE_HMBIRD:-0} == 1 ]]; then
+        printf 'FEATURE_HMBIRD=1\n'
+        sha256sum bore/onyx-hmbird-heartbeat-bore411.patch \
+            onyx-fengchi-check/{verify_bore_hmbird_kmi.py,compare_vendor_kmi.py,onyx-miport-vendor-kmi.json,bore411-adios4-baseline.symvers.gz}
+    fi
     /usr/lib/llvm-18/bin/clang --version
     /usr/lib/llvm-18/bin/ld.lld --version
     pahole --version
 } > evidence/provenance.txt
 (
     cd evidence
-    sha256sum "${package##*/}" Image vmlinux.xz vmlinux-header.txt kernel.config kernel.release build.log provenance.txt common-source.txt "${symvers_files[@]}" > SHA256SUMS
+    sha256sum "${package##*/}" Image vmlinux.xz vmlinux-header.txt kernel.config kernel.release build.log provenance.txt common-source.txt "${symvers_files[@]}" "${extra_evidence[@]}" > SHA256SUMS
     sha256sum -c SHA256SUMS
 )
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
