@@ -55,8 +55,10 @@ assert b'Linux version ' + release + b' ' in image, 'Kernel release mismatch'
 for marker in (b'sched_bore', b'sched_burst_penalty_scale', b'sched_burst_cache_lifetime', b'4.0.0-rc1'):
     assert marker + b'\0' in image, f'Missing Image marker: {marker!r}'
 if sys.argv[2] == '1':
-    assert b'(gki@gki-bore411-adios4-hmbird)' in image, 'Wrong HMBIRD build banner'
-    for marker in (b'hmbird_sched', b'scx_enable', b'onyx_hmbird=', b'onyx_hmbird: heartbeat rollback complete\n'):
+    assert re.search(rb'Linux version ' + re.escape(release) +
+                     rb' \(gki@gki-bore411-adios4-hmbird\) [ -~]+ #2 SMP ', image), 'Wrong HMBIRD build banner'
+    for marker in (b'hmbird_sched', b'scx_enable', b'onyx_hmbird=', b'onyx_hmbird: heartbeat rollback complete\n',
+                   b'onyx_hmbird: disable rq switch end\n'):
         assert marker + b'\0' in image, f'Missing HMBIRD marker: {marker!r}'
 start = image.index(b'IKCFG_ST') + len(b'IKCFG_ST')
 end = image.index(b'IKCFG_ED', start)
@@ -102,7 +104,7 @@ fi
     fi
     if [[ ${FEATURE_HMBIRD:-0} == 1 ]]; then
         printf 'FEATURE_HMBIRD=1\n'
-        sha256sum bore/onyx-hmbird-heartbeat-bore411.patch \
+        sha256sum bore/onyx-hmbird-heartbeat-bore411.patch bore/onyx-hmbird-stability.patch \
             onyx-fengchi-check/{verify_bore_hmbird_kmi.py,compare_vendor_kmi.py,onyx-miport-vendor-kmi.json,bore411-adios4-baseline.symvers.gz}
     fi
     /usr/lib/llvm-18/bin/clang --version
