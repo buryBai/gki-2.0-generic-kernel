@@ -56,9 +56,17 @@ for marker in (b'sched_bore', b'sched_burst_penalty_scale', b'sched_burst_cache_
     assert marker + b'\0' in image, f'Missing Image marker: {marker!r}'
 if sys.argv[2] == '1':
     assert re.search(rb'Linux version ' + re.escape(release) +
-                     rb' \(gki@gki-bore411-adios4-hmbird\) [ -~]+ #2 SMP ', image), 'Wrong HMBIRD build banner'
+                     rb' \(gki@gki-bore411-adios4-hmbird\) [ -~]+ #3 SMP [ -~]+\n\0', image), 'Wrong HMBIRD build banner'
     for marker in (b'hmbird_sched', b'scx_enable', b'onyx_hmbird=', b'onyx_hmbird: heartbeat rollback complete\n',
-                   b'onyx_hmbird: disable rq switch end\n'):
+                   b'onyx_hmbird: disable rq switch end\n',
+                   b'onyx_hmbird: disable diag queue begin caller_pid=%d helper_pid=%d\n',
+                   b'onyx_hmbird: disable diag flush end caller_pid=%d\n',
+                   b'onyx_hmbird: disable diag workfn enter origin=%s helper_pid=%d\n',
+                   b'onyx_hmbird: disable diag state exchange end old=%d new=%d\n',
+                   b'onyx_hmbird: disable diag timer delete sync begin\n',
+                   b'onyx_hmbird: disable diag resched cpu=%d end\n',
+                   b'onyx_hmbird: disable diag fork write lock end\n',
+                   b'onyx_hmbird: disable diag cpuhp reenable end\n'):
         assert marker + b'\0' in image, f'Missing HMBIRD marker: {marker!r}'
 start = image.index(b'IKCFG_ST') + len(b'IKCFG_ST')
 end = image.index(b'IKCFG_ED', start)
@@ -105,6 +113,7 @@ fi
     if [[ ${FEATURE_HMBIRD:-0} == 1 ]]; then
         printf 'FEATURE_HMBIRD=1\n'
         sha256sum bore/onyx-hmbird-heartbeat-bore411.patch bore/onyx-hmbird-stability.patch \
+            bore/onyx-hmbird-disable-diag.patch \
             onyx-fengchi-check/{verify_bore_hmbird_kmi.py,compare_vendor_kmi.py,onyx-miport-vendor-kmi.json,bore411-adios4-baseline.symvers.gz}
     fi
     /usr/lib/llvm-18/bin/clang --version

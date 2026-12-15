@@ -629,7 +629,8 @@ if [ "${FEATURE_BORE:-0}" = 1 ]; then
 fi
 
 if [ "$FEATURE_HMBIRD" = 1 ]; then
-    for hmbird_patch in onyx-hmbird-heartbeat-bore411.patch onyx-hmbird-stability.patch; do
+    for hmbird_patch in onyx-hmbird-heartbeat-bore411.patch onyx-hmbird-stability.patch \
+                       onyx-hmbird-disable-diag.patch; do
         log "应用 $hmbird_patch"
         git -C "$KERNEL_SRC" apply --check --whitespace=error "$REPO_ROOT/bore/$hmbird_patch"
         git -C "$KERNEL_SRC" apply --whitespace=error "$REPO_ROOT/bore/$hmbird_patch"

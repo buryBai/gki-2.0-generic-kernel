@@ -1,0 +1,150 @@
+diff --git a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
+index 69f855e7ad605a3c2cfdf11da16f2c780f9d5cb2..0fd71ef207eb0aadd2749830bf0a1187277a1e2d 100644
+--- a/kernel/sched/hmbird/hmbird.c
++++ b/kernel/sched/hmbird/hmbird.c
+@@ -3711,13 +3711,23 @@ bool get_non_hmbird_task(void)
+ 	return atomic_read(&non_hmbird_task);
+ }
+ 
++/* Keep checkpoints on the disable request and worker paths. */
++#define hmbird_disable_diag(fmt, ...) \
++	printk_deferred(KERN_INFO "onyx_hmbird: disable diag " fmt "\n", ##__VA_ARGS__)
++
+ static void hmbird_disable(bool from_heartbeat)
+ {
++	enum hmbird_ops_enable_state old_state;
+ 	struct hmbird_task_iter sti;
+ 	struct task_struct *p;
+ 	int cpu;
+ 
++	hmbird_disable_diag("workfn enter origin=%s helper_pid=%d",
++			     from_heartbeat ? "heartbeat" : "manual",
++			     task_pid_nr(current));
++	hmbird_disable_diag("enable mutex begin");
+ 	mutex_lock(&hmbird_ops_enable_mutex);
++	hmbird_disable_diag("enable mutex end");
+ 	if (from_heartbeat) {
+ 		/* A manual disable may already have consumed this expiry. */
+ 		if (!READ_ONCE(hb_expired) ||
+@@ -3727,8 +3737,13 @@ static void hmbird_disable(bool from_heartbeat)
+ 		printk_deferred(KERN_INFO "onyx_hmbird: heartbeat rollback begin\n");
+ 	}
+ 
++	hmbird_disable_diag("prepare begin");
+ 	hmbird_switch_log(HMBIRD_SWITCH_PREP, 0, 0, "");
+-	switch (hmbird_ops_set_enable_state(HMBIRD_OPS_DISABLING)) {
++	hmbird_disable_diag("state exchange begin new=%d", HMBIRD_OPS_DISABLING);
++	old_state = hmbird_ops_set_enable_state(HMBIRD_OPS_DISABLING);
++	hmbird_disable_diag("state exchange end old=%d new=%d",
++			     old_state, HMBIRD_OPS_DISABLING);
++	switch (old_state) {
+ 	case HMBIRD_OPS_DISABLED:
+ 		WARN_ON_ONCE(hmbird_ops_set_enable_state(HMBIRD_OPS_DISABLED) !=
+ 					HMBIRD_OPS_DISABLING);
+@@ -3745,15 +3760,24 @@ static void hmbird_disable(bool from_heartbeat)
+ 		break;
+ 	}
+ 
++	hmbird_disable_diag("timer delete sync begin");
+ 	hb_timer_exit();
++	hmbird_disable_diag("timer delete sync end");
+ 
+ 	/* kick all CPUs to restore ticks */
+-	for_each_possible_cpu(cpu)
++	for_each_possible_cpu(cpu) {
++		hmbird_disable_diag("resched cpu=%d begin", cpu);
+ 		resched_cpu(cpu);
++		hmbird_disable_diag("resched cpu=%d end", cpu);
++	}
+ 
+ 	/* avoid racing against fork and cgroup changes */
++	hmbird_disable_diag("cpus read lock begin");
+ 	cpus_read_lock();
++	hmbird_disable_diag("cpus read lock end");
++	hmbird_disable_diag("fork write lock begin");
+ 	percpu_down_write(&hmbird_fork_rwsem);
++	hmbird_disable_diag("fork write lock end");
+ 
+ 	printk_deferred(KERN_INFO "onyx_hmbird: disable rq switch begin\n");
+ 	hmbird_switch_log(HMBIRD_RQ_SWITCH_BEGIN, 0, 0, "");
+@@ -3787,14 +3811,20 @@ static void hmbird_disable(bool from_heartbeat)
+ 
+ 	atomic_set(&non_hmbird_task, true);
+ 	/* no task is on hmbird, turn off all the switches and flush in-progress calls */
++	hmbird_disable_diag("static branch disable begin");
+ 	static_branch_disable_cpuslocked(&hmbird_ops_cpu_preempt);
++	hmbird_disable_diag("static branch disable end");
++	hmbird_disable_diag("rcu sync begin");
+ 	synchronize_rcu();
++	hmbird_disable_diag("rcu sync end");
+ 
+ 	percpu_up_write(&hmbird_fork_rwsem);
+ 	cpus_read_unlock();
+ 
+ 	/* A running watchdog worker can now finish on the native scheduler. */
++	hmbird_disable_diag("watchdog cancel sync begin");
+ 	cancel_delayed_work_sync(&hmbird_watchdog_work);
++	hmbird_disable_diag("watchdog cancel sync end");
+ 
+ 	if (slim_walt_ctrl)
+ 		slim_walt_enable(false);
+@@ -3805,7 +3835,9 @@ static void hmbird_disable(bool from_heartbeat)
+ 		HMBIRD_OPS_DISABLING);
+ 
+ 	mutex_unlock(&hmbird_ops_enable_mutex);
++	hmbird_disable_diag("cpuhp reenable begin");
+ 	reenable_cpuhp();
++	hmbird_disable_diag("cpuhp reenable end");
+ 
+ 	if (from_heartbeat) {
+ 		char info[MAX_FATAL_INFO] = HEARTBEAT_EXPIRED_MSG;
+@@ -3819,6 +3851,7 @@ static void hmbird_disable(bool from_heartbeat)
+ 
+ unlock:
+ 	mutex_unlock(&hmbird_ops_enable_mutex);
++	hmbird_disable_diag("workfn skipped");
+ }
+ 
+ static void hmbird_ops_disable_workfn(struct kthread_work *work)
+@@ -3846,13 +3879,20 @@ static void schedule_hmbird_heartbeat_disable(void)
+ static void schedule_hmbird_ops_disable_work(void)
+ {
+ 	struct kthread_worker *helper = READ_ONCE(hmbird_ops_helper);
++	pid_t helper_pid = helper ? task_pid_nr(helper->task) : 0;
++	pid_t caller_pid = task_pid_nr(current);
++	bool queued = false;
+ 
+ 	/*
+ 	 * We may be called spuriously before the first bpf_hmbird_reg(). If
+ 	 * hmbird_ops_helper isn't set up yet, there's nothing to do.
+ 	 */
++	hmbird_disable_diag("queue begin caller_pid=%d helper_pid=%d",
++			     caller_pid, helper_pid);
+ 	if (helper)
+-		kthread_queue_work(helper, &hmbird_ops_disable_work);
++		queued = kthread_queue_work(helper, &hmbird_ops_disable_work);
++	hmbird_disable_diag("queue end caller_pid=%d helper_pid=%d queued=%d",
++			     caller_pid, helper_pid, queued);
+ }
+ 
+ static void hmbird_ops_disable(void)
+@@ -4088,7 +4128,9 @@ err_disable:
+ 	mutex_unlock(&hmbird_ops_enable_mutex);
+ 	/* must be fully disabled before returning */
+ 	hmbird_ops_disable();
++	hmbird_disable_diag("flush begin caller_pid=%d", task_pid_nr(current));
+ 	kthread_flush_work(&hmbird_ops_disable_work);
++	hmbird_disable_diag("flush end caller_pid=%d", task_pid_nr(current));
+ 	hmbird_switch_log(HMBIRD_DISABLED, 0, 1, "err_disable");
+ 	return ret;
+ }
+@@ -4136,7 +4178,9 @@ static int bpf_hmbird_reg(void *kdata)
+ static int bpf_hmbird_unreg(void *kdata)
+ {
+ 	hmbird_ops_disable();
++	hmbird_disable_diag("flush begin caller_pid=%d", task_pid_nr(current));
+ 	kthread_flush_work(&hmbird_ops_disable_work);
++	hmbird_disable_diag("flush end caller_pid=%d", task_pid_nr(current));
+ 	return 0;
+ }
+ 
