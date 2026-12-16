@@ -43,6 +43,7 @@ SUSFS="${SUSFS:-0}"
 FEATURES="${FEATURES:-0}"
 FEATURE_ADIOS4="${FEATURE_ADIOS4:-0}"
 FEATURE_HMBIRD="${FEATURE_HMBIRD:-0}"
+FEATURE_ONYX_PUBLIC="${FEATURE_ONYX_PUBLIC:-0}"
 JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
 LOCALVERSION="${LOCALVERSION:--android15-8-ksu-4k}"
 USE_AFDO="${USE_AFDO:-1}"
@@ -106,6 +107,11 @@ case "$FEATURE_HMBIRD" in
             || die "此风驰补丁基于默认启用 BORE 4.1.1 的 ADIOS4 构建"
         ;;
     *) die "FEATURE_HMBIRD 必须为 0 或 1" ;;
+esac
+case "$FEATURE_ONYX_PUBLIC" in
+    0) ;;
+    1) [ "$FEATURE_HMBIRD" = 1 ] || die "Onyx 公开配置要求 FEATURE_HMBIRD=1" ;;
+    *) die "FEATURE_ONYX_PUBLIC 必须为 0 或 1" ;;
 esac
 
 detect_release() {
@@ -363,6 +369,14 @@ build_config() {
         "$KERNEL_SRC/scripts/config" --file "$cfg" -e HMBIRD_SCHED
     fi
 
+    if [ "$FEATURE_ONYX_PUBLIC" = 1 ]; then
+        "$KERNEL_SRC/scripts/config" --file "$cfg" \
+            -e TRANSPARENT_HUGEPAGE -d TRANSPARENT_HUGEPAGE_ALWAYS -e TRANSPARENT_HUGEPAGE_MADVISE \
+            -d KSM -e ONYX_KSM_KABI_COMPAT \
+            -e DAMON -e DAMON_PADDR -e DAMON_RECLAIM \
+            -e F2FS_IOSTAT -e ONYX_EROFS_IOSTAT -d ZSWAP
+    fi
+
     if ! command -v pahole >/dev/null 2>&1 && [ ! -x "$GKI_ROOT/kbt/linux-x86/bin/pahole" ]; then
         warn "没找到 pahole：关闭 CONFIG_DEBUG_INFO_BTF（不影响 KSU，只少了 BTF）"
         "$KERNEL_SRC/scripts/config" --file "$cfg" -d DEBUG_INFO_BTF
@@ -375,7 +389,7 @@ check_config() {
     local cfg="$OUT_DIR/.config" bad=0 sym
     log "校验内核配置"
     for sym in CONFIG_KSU CONFIG_KPROBES CONFIG_KRETPROBES CONFIG_KALLSYMS \
-               CONFIG_EXT4_FS CONFIG_FTRACE_SYSCALLS CONFIG_KSM CONFIG_PSI; do
+               CONFIG_EXT4_FS CONFIG_FTRACE_SYSCALLS CONFIG_PSI; do
         if grep -q "^${sym}=y" "$cfg"; then
             info "OK   ${sym}=y"
         else
@@ -450,6 +464,11 @@ check_config() {
     if [ "$FEATURE_HMBIRD" = 1 ]; then
         grep -Fxq 'CONFIG_HMBIRD_SCHED=y' "$cfg" || die "风驰 Kconfig 依赖不满足"
         grep -Fxq 'CONFIG_MODVERSIONS=y' "$cfg" || die "缺少模块 CRC"
+    fi
+    if [ "$FEATURE_ONYX_PUBLIC" = 1 ]; then
+        python3 "$REPO_ROOT/bore/verify-onyx-public-config.py" "$cfg"
+    else
+        grep -Fxq 'CONFIG_KSM=y' "$cfg" || die "原版构建要求 KSM=y"
     fi
 
     info "CONFIG_LOCALVERSION=$(grep '^CONFIG_LOCALVERSION=' "$cfg" | cut -d'"' -f2)"
@@ -634,6 +653,13 @@ if [ "$FEATURE_HMBIRD" = 1 ]; then
         log "应用 $hmbird_patch"
         git -C "$KERNEL_SRC" apply --check --whitespace=error "$REPO_ROOT/bore/$hmbird_patch"
         git -C "$KERNEL_SRC" apply --whitespace=error "$REPO_ROOT/bore/$hmbird_patch"
+    done
+fi
+if [ "$FEATURE_ONYX_PUBLIC" = 1 ]; then
+    for public_patch in onyx-no-ksm-kabi.patch onyx-erofs-iostat.patch; do
+        log "应用 $public_patch"
+        git -C "$KERNEL_SRC" apply --check --whitespace=error "$REPO_ROOT/bore/$public_patch"
+        git -C "$KERNEL_SRC" apply --whitespace=error "$REPO_ROOT/bore/$public_patch"
     done
 fi
 

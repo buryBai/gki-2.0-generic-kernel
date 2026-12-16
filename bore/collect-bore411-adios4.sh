@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euxo pipefail
 
-case "${VARIANT:-}:${FEATURE_HMBIRD:-0}" in
-    bore411-adios4:0|bore411-adios4-hmbird:1) ;;
+case "${VARIANT:-}:${FEATURE_HMBIRD:-0}:${FEATURE_ONYX_PUBLIC:-0}" in
+    bore411-adios4:0:0|bore411-adios4-hmbird:1:0|bore411-adios4-hmbird-public:1:1) ;;
     *) echo 'Inconsistent BORE/ADIOS4 build variant' >&2; exit 1 ;;
 esac
 : "${ACK_COMMIT:?Set ACK_COMMIT}"
@@ -37,10 +37,15 @@ grep -Fxq 'CONFIG_SCHED_BORE=y' evidence/kernel.config
 grep -Fxq '# CONFIG_MQ_IOSCHED_DEFAULT_ADIOS is not set' evidence/kernel.config
 grep -Eq '^bool __read_mostly sched_bore[[:blank:]]+= 1;$' "$src/kernel/sched/fair.c"
 grep -Fxq '#define ADIOS_VERSION "4.0.0-rc1"' "$src/block/adios.c"
-for config in ARM64 ARM64_4K_PAGES NET_SCH_CAKE EROFS_FS_ZIP_ZSTD ZRAM_WRITEBACK ANDROID_KABI_RESERVE KSU KSU_SUSFS MQ_IOSCHED_ADIOS CRYPTO_LZ4KD TCP_CONG_BBR3 KSM; do
+for config in ARM64 ARM64_4K_PAGES NET_SCH_CAKE EROFS_FS_ZIP_ZSTD ZRAM_WRITEBACK ANDROID_KABI_RESERVE KSU KSU_SUSFS MQ_IOSCHED_ADIOS CRYPTO_LZ4KD TCP_CONG_BBR3; do
     grep -Fx "CONFIG_$config=y" evidence/kernel.config
 done
-python3 - "$package" "${FEATURE_HMBIRD:-0}" <<'PY'
+if [[ ${FEATURE_ONYX_PUBLIC:-0} == 1 ]]; then
+    python3 bore/verify-onyx-public-config.py evidence/kernel.config --image evidence/Image
+else
+    grep -Fxq 'CONFIG_KSM=y' evidence/kernel.config
+fi
+python3 - "$package" "${FEATURE_HMBIRD:-0}" "${FEATURE_ONYX_PUBLIC:-0}" <<'PY'
 import gzip
 import re
 import sys
@@ -55,8 +60,10 @@ assert b'Linux version ' + release + b' ' in image, 'Kernel release mismatch'
 for marker in (b'sched_bore', b'sched_burst_penalty_scale', b'sched_burst_cache_lifetime', b'4.0.0-rc1'):
     assert marker + b'\0' in image, f'Missing Image marker: {marker!r}'
 if sys.argv[2] == '1':
+    build_number = b'4' if sys.argv[3] == '1' else b'3'
     assert re.search(rb'Linux version ' + re.escape(release) +
-                     rb' \(gki@gki-bore411-adios4-hmbird\) [ -~]+ #3 SMP [ -~]+\n\0', image), 'Wrong HMBIRD build banner'
+                     rb' \(gki@gki-bore411-adios4-hmbird\) [ -~]+ #' + build_number +
+                     rb' SMP [ -~]+\n\0', image), 'Wrong HMBIRD build banner'
     for marker in (b'hmbird_sched', b'scx_enable', b'onyx_hmbird=', b'onyx_hmbird: heartbeat rollback complete\n',
                    b'onyx_hmbird: disable rq switch end\n',
                    b'onyx_hmbird: disable diag queue begin caller_pid=%d helper_pid=%d\n',
@@ -114,7 +121,11 @@ fi
         printf 'FEATURE_HMBIRD=1\n'
         sha256sum bore/onyx-hmbird-heartbeat-bore411.patch bore/onyx-hmbird-stability.patch \
             bore/onyx-hmbird-disable-diag.patch \
-            onyx-fengchi-check/{verify_bore_hmbird_kmi.py,compare_vendor_kmi.py,onyx-miport-vendor-kmi.json,bore411-adios4-baseline.symvers.gz}
+             onyx-fengchi-check/{verify_bore_hmbird_kmi.py,compare_vendor_kmi.py,onyx-miport-vendor-kmi.json,bore411-adios4-baseline.symvers.gz}
+    fi
+    if [[ ${FEATURE_ONYX_PUBLIC:-0} == 1 ]]; then
+        printf 'FEATURE_ONYX_PUBLIC=1\n'
+        sha256sum bore/onyx-no-ksm-kabi.patch bore/onyx-erofs-iostat.patch bore/verify-onyx-public-config.py
     fi
     /usr/lib/llvm-18/bin/clang --version
     /usr/lib/llvm-18/bin/ld.lld --version

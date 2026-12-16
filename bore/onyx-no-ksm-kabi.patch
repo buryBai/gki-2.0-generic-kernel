@@ -1,0 +1,155 @@
+diff --git a/include/linux/ksm.h b/include/linux/ksm.h
+index 05f2f33..73b4be6 100644
+--- a/include/linux/ksm.h
++++ b/include/linux/ksm.h
+@@ -15,10 +15,12 @@
+ #include <linux/sched.h>
+ #include <linux/sched/coredump.h>
+ 
+-#ifdef CONFIG_KSM
++#if defined(CONFIG_KSM) || defined(CONFIG_ONYX_KSM_KABI_COMPAT)
+ int ksm_madvise(struct vm_area_struct *vma, unsigned long start,
+ 		unsigned long end, int advice, unsigned long *vm_flags);
++#endif
+ 
++#ifdef CONFIG_KSM
+ void ksm_add_vma(struct vm_area_struct *vma);
+ int ksm_enable_merge_any(struct mm_struct *mm);
+ int ksm_disable_merge_any(struct mm_struct *mm);
+@@ -140,11 +142,13 @@ static inline void collect_procs_ksm(struct page *page,
+ #endif
+ 
+ #ifdef CONFIG_MMU
++#ifndef CONFIG_ONYX_KSM_KABI_COMPAT
+ static inline int ksm_madvise(struct vm_area_struct *vma, unsigned long start,
+ 		unsigned long end, int advice, unsigned long *vm_flags)
+ {
+ 	return 0;
+ }
++#endif
+ 
+ static inline struct folio *ksm_might_need_to_copy(struct folio *folio,
+ 			struct vm_area_struct *vma, unsigned long addr)
+diff --git a/include/linux/mm_types.h b/include/linux/mm_types.h
+index ea53780..bbd088c 100644
+--- a/include/linux/mm_types.h
++++ b/include/linux/mm_types.h
+@@ -983,7 +983,8 @@ struct mm_struct {
+ #ifdef CONFIG_IOMMU_SVA
+ 		u32 pasid;
+ #endif
+-#ifdef CONFIG_KSM
++		/* Keep these fields in the Android KABI when KSM is disabled. */
++#if defined(CONFIG_KSM) || defined(CONFIG_ONYX_KSM_KABI_COMPAT)
+ 		/*
+ 		 * Represent how many pages of this process are involved in KSM
+ 		 * merging (not including ksm_zero_pages).
+@@ -999,7 +1000,7 @@ struct mm_struct {
+ 		 * pages when enabling KSM use_zero_pages.
+ 		 */
+ 		atomic_long_t ksm_zero_pages;
+-#endif /* CONFIG_KSM */
++#endif
+ #ifdef CONFIG_LRU_GEN
+ 		struct {
+ 			/* this mm_struct is on lru_gen_mm_list */
+diff --git a/mm/Kconfig b/mm/Kconfig
+index 7c19ce9..13eeeac 100644
+--- a/mm/Kconfig
++++ b/mm/Kconfig
+@@ -766,6 +766,16 @@ config KSM
+ 	  until a program has madvised that an area is MADV_MERGEABLE, and
+ 	  root has set /sys/kernel/mm/ksm/run to 1 (if CONFIG_SYSFS is set).
+ 
++config ONYX_KSM_KABI_COMPAT
++	bool "Retain the Onyx KSM kernel ABI"
++	depends on MMU && !KSM && ANDROID_KABI_RESERVE
++	select XXHASH
++	help
++	  Retain the KSM members of struct mm_struct, the VM event indices,
++	  and the ksm_madvise() export in builds with KSM disabled. The
++	  export returns 0 without changing VMA state. Keep the xxHash
++	  library selected for its existing exports.
++
+ config DEFAULT_MMAP_MIN_ADDR
+ 	int "Low address space to protect from user allocation"
+ 	depends on MMU
+diff --git a/mm/Makefile b/mm/Makefile
+index a7f9d4f..54c7536 100644
+--- a/mm/Makefile
++++ b/mm/Makefile
+@@ -86,6 +86,7 @@ obj-$(CONFIG_SPARSEMEM)	+= sparse.o
+ obj-$(CONFIG_SPARSEMEM_VMEMMAP) += sparse-vmemmap.o
+ obj-$(CONFIG_MMU_NOTIFIER) += mmu_notifier.o
+ obj-$(CONFIG_KSM) += ksm.o
++obj-$(CONFIG_ONYX_KSM_KABI_COMPAT) += ksm.o
+ obj-$(CONFIG_PAGE_POISONING) += page_poison.o
+ obj-$(CONFIG_SLAB) += slab.o
+ obj-$(CONFIG_SLUB) += slub.o
+diff --git a/mm/ksm.c b/mm/ksm.c
+index 875fde2..c91794e 100644
+--- a/mm/ksm.c
++++ b/mm/ksm.c
+@@ -45,9 +45,13 @@
+ #include "internal.h"
+ #include "mm_slot.h"
+ 
++/* Retain the header context used to derive the ksm_madvise() CRC. */
++#ifdef CONFIG_KSM
+ #define CREATE_TRACE_POINTS
++#endif
+ #include <trace/events/ksm.h>
+ 
++#ifdef CONFIG_KSM
+ #ifdef CONFIG_NUMA
+ #define NUMA(x)		(x)
+ #define DO_NUMA(x)	do { (x); } while (0)
+@@ -3657,3 +3661,13 @@ out:
+ 	return err;
+ }
+ subsys_initcall(ksm_init);
++#elif defined(CONFIG_ONYX_KSM_KABI_COMPAT)
++
++int ksm_madvise(struct vm_area_struct *vma, unsigned long start,
++		unsigned long end, int advice, unsigned long *vm_flags)
++{
++	return 0;
++}
++EXPORT_SYMBOL_GPL(ksm_madvise);
++
++#endif /* CONFIG_KSM */
+diff --git a/include/linux/vm_event_item.h b/include/linux/vm_event_item.h
+--- a/include/linux/vm_event_item.h
++++ b/include/linux/vm_event_item.h
+@@ -138,11 +138,12 @@ enum vm_event_item { PGPGIN, PGPGOUT, PSWPIN, PSWPOUT,
+ #ifdef CONFIG_SWAP
+ 		SWAP_RA,
+ 		SWAP_RA_HIT,
+-#ifdef CONFIG_KSM
++/* Retain these indices and the size of the exported vm_event_states. */
++#if defined(CONFIG_KSM) || defined(CONFIG_ONYX_KSM_KABI_COMPAT)
+ 		KSM_SWPIN_COPY,
+ #endif
+ #endif
+-#ifdef CONFIG_KSM
++#if defined(CONFIG_KSM) || defined(CONFIG_ONYX_KSM_KABI_COMPAT)
+ 		COW_KSM,
+ #endif
+ #ifdef CONFIG_ZSWAP
+diff --git a/mm/vmstat.c b/mm/vmstat.c
+--- a/mm/vmstat.c
++++ b/mm/vmstat.c
+@@ -1390,11 +1390,11 @@ const char * const vmstat_text[] = {
+ #ifdef CONFIG_SWAP
+ 	"swap_ra",
+ 	"swap_ra_hit",
+-#ifdef CONFIG_KSM
++#if defined(CONFIG_KSM) || defined(CONFIG_ONYX_KSM_KABI_COMPAT)
+ 	"ksm_swpin_copy",
+ #endif
+ #endif
+-#ifdef CONFIG_KSM
++#if defined(CONFIG_KSM) || defined(CONFIG_ONYX_KSM_KABI_COMPAT)
+ 	"cow_ksm",
+ #endif
+ #ifdef CONFIG_ZSWAP
