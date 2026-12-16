@@ -26,7 +26,7 @@ jobs:
       ADIOS_PATCH_URL: https://github.com/brokestar233/android_kernel_common_oneplus_sm8750/commit/21a2f5acd267b59caf06620a38df69aef9b6483e.patch
       KBUILD_BUILD_USERNAME: gki
       KBUILD_BUILD_HOSTNAME: gki-bore411-adios4
-      KBUILD_BUILD_VERSION: ${{ inputs.onyx_public && '4' || inputs.hmbird && '3' || '1' }}
+      KBUILD_BUILD_VERSION: ${{ inputs.onyx_public && '5' || inputs.hmbird && '3' || '1' }}
       KBUILD_BUILD_TIMESTAMP: 'Thu Jan  1 00:00:00 UTC 1970'
       SUSFS: '1'
       FEATURES: '3'
@@ -41,7 +41,7 @@ jobs:
       NEW_BASE: '1'
       ACK_COMMIT: 75935bb82f02aecb14e6ff43ac03116b7a6a4242
       LOCALVERSION: -android15-8-bore411-adios4-4k
-      USE_AFDO: '0'
+      USE_AFDO: ${{ inputs.onyx_public && '1' || '0' }}
       JOBS: '4'
       CLANG_PREFIX: /usr/lib/llvm-18/bin
       GKI_ROOT: ${{ github.workspace }}/gki-bore-test
@@ -109,4 +109,5 @@ jobs:
             evidence/build.log
             evidence/common-source.txt
             evidence/onyx-kmi.txt
+            evidence/onyx-autofdo.txt
           if-no-files-found: ignore
