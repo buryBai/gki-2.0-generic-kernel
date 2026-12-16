@@ -7,6 +7,9 @@ on:
       hmbird:
         type: boolean
         default: false
+      onyx_public:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,7 +26,7 @@ jobs:
       ADIOS_PATCH_URL: https://github.com/brokestar233/android_kernel_common_oneplus_sm8750/commit/21a2f5acd267b59caf06620a38df69aef9b6483e.patch
       KBUILD_BUILD_USERNAME: gki
       KBUILD_BUILD_HOSTNAME: gki-bore411-adios4
-      KBUILD_BUILD_VERSION: ${{ inputs.hmbird && '3' || '1' }}
+      KBUILD_BUILD_VERSION: ${{ inputs.onyx_public && '4' || inputs.hmbird && '3' || '1' }}
       KBUILD_BUILD_TIMESTAMP: 'Thu Jan  1 00:00:00 UTC 1970'
       SUSFS: '1'
       FEATURES: '3'
@@ -31,6 +34,8 @@ jobs:
       FEATURE_BORE: '1'
       FEATURE_ADIOS4: '1'
       FEATURE_HMBIRD: ${{ inputs.hmbird && '1' || '0' }}
+      FEATURE_ONYX_PUBLIC: ${{ inputs.onyx_public && '1' || '0' }}
+      VARIANT: ${{ inputs.onyx_public && 'bore411-adios4-hmbird-public' || inputs.hmbird && 'bore411-adios4-hmbird' || 'bore411-adios4' }}
       BORE_DEFAULT: '1'
       BORE_PATCH: ${{ github.workspace }}/bore/bore-4.1.1-ack-6.6.patch
       NEW_BASE: '1'
@@ -44,7 +49,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Prepare private build inputs
+      - name: Prepare repository build inputs
         run: |
           set -euxo pipefail
           printf '%s %s\n' ee91800d2f11bb66533b1c86a2a1cbd52c042c633cd1db04c1811135cab7abc9 gki-sukisu-ak3-overlay.zip | sha256sum -c -
@@ -66,6 +71,10 @@ jobs:
             printf '  + BORE 4.1.1 / ADIOS4 / Onyx HMBIRD\n' >> ak3/banner
             sed -i '/^kernel\.string=/s/$/ + Onyx HMBIRD/' ak3/anykernel.sh
           fi
+          if [[ $FEATURE_ONYX_PUBLIC == 1 ]]; then
+            printf '  + DAMON reclaim / EROFS I/O statistics / THP madvise\n' >> ak3/banner
+            sed -i '/^kernel\.string=/s/$/ (Onyx public profile)/' ak3/anykernel.sh
+          fi
       - name: Install LLVM 18 and kernel build dependencies
         run: |
           sudo apt-get update
@@ -85,19 +94,17 @@ jobs:
           fi
           bash scripts/build-sukisu-ak3.sh 2>&1 | tee evidence/build.log
       - name: Validate and record build
-        env:
-          VARIANT: ${{ inputs.hmbird && 'bore411-adios4-hmbird' || 'bore411-adios4' }}
         run: bash bore/collect-bore411-adios4.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.hmbird && 'gki-6.6.163-bore411-adios4-hmbird' || 'gki-6.6.163-bore411-adios4' }}
+          name: gki-6.6.163-${{ env.VARIANT }}
           path: evidence/
           if-no-files-found: error
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: ${{ inputs.hmbird && 'gki-6.6.163-bore411-adios4-hmbird-build-log' || 'gki-6.6.163-bore411-adios4-build-log' }}
+          name: gki-6.6.163-${{ env.VARIANT }}-build-log
           path: |
             evidence/build.log
             evidence/common-source.txt

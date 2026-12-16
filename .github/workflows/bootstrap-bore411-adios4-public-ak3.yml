@@ -1,0 +1,14 @@
+name: GKI 6.6.163 BORE 4.1.1 + ADIOS4 + Onyx public options
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/bootstrap-bore411-adios4-ak3.yml
+    with:
+      hmbird: true
+      onyx_public: true
