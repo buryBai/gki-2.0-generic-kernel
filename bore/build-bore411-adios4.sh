@@ -370,7 +370,10 @@ build_config() {
     fi
 
     if [ "$FEATURE_ONYX_PUBLIC" = 1 ]; then
+        [ "$USE_AFDO" = 1 ] || die "Onyx #5 必须使用 ACK AutoFDO profile"
         "$KERNEL_SRC/scripts/config" --file "$cfg" \
+            -e AUTOFDO_CLANG -e LRU_GEN -e LRU_GEN_ENABLED \
+            -e ONYX_PUBLIC_POLICY \
             -e TRANSPARENT_HUGEPAGE -d TRANSPARENT_HUGEPAGE_ALWAYS -e TRANSPARENT_HUGEPAGE_MADVISE \
             -d KSM -e ONYX_KSM_KABI_COMPAT \
             -e DAMON -e DAMON_PADDR -e DAMON_RECLAIM \
@@ -481,6 +484,10 @@ build_image() {
     local afdo="$KERNEL_SRC/android/gki/aarch64/afdo/kernel.afdo"
     local t0=$SECONDS
 
+    if [ "$FEATURE_ONYX_PUBLIC" = 1 ]; then
+        printf '%s  %s\n' 2aa4fc6ef2ff1b886e646ed29fb53a524b77b9ed74ff862bed880a1832ff7d3f "$afdo" \
+            | sha256sum -c - || die "ACK AutoFDO profile 缺失或校验失败"
+    fi
     if [ "$USE_AFDO" = 1 ] && [ -f "$afdo" ]; then
         info "AutoFDO: $afdo"
         log "编译 Image（-j$JOBS，ThinLTO + AutoFDO）"
@@ -656,7 +663,7 @@ if [ "$FEATURE_HMBIRD" = 1 ]; then
     done
 fi
 if [ "$FEATURE_ONYX_PUBLIC" = 1 ]; then
-    for public_patch in onyx-no-ksm-kabi.patch onyx-erofs-iostat.patch; do
+    for public_patch in onyx-no-ksm-kabi.patch onyx-erofs-iostat.patch onyx-public-policy.patch; do
         log "应用 $public_patch"
         git -C "$KERNEL_SRC" apply --check --whitespace=error "$REPO_ROOT/bore/$public_patch"
         git -C "$KERNEL_SRC" apply --whitespace=error "$REPO_ROOT/bore/$public_patch"

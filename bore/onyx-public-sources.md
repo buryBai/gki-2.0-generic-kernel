@@ -1,23 +1,28 @@
-# Onyx 6.6.163 公开源码构建
+# Onyx 6.6.163 公开源码构建 #5
 
-构建基于 BORE 4.1.1、ADIOS 4.0.0-rc1 和 HMBIRD 组合内核 `#3`。目标是 Redmi Turbo 4 Pro（Onyx SM8735）的 X-MiPort OS4.0.36，使用 Android 15 KMI 8、4 KiB 页和原厂 DTBO。新构建的 `/proc/version` 含 `gki@gki-bore411-adios4-hmbird` 和 `#4 SMP`。[固定 ACK 源码](https://github.com/unmoved21/android_kernel_xiaomi_onyx/commit/75935bb82f02aecb14e6ff43ac03116b7a6a4242) · [组合版 #3](https://github.com/buryBai/gki-2.0-generic-kernel/actions/runs/49488858805)
+将压缩包内的文件按原路径提交到 [buryBai/gki-2.0-generic-kernel](https://github.com/buryBai/gki-2.0-generic-kernel) 的 `main`。本包以 `82466700731d10b1e661fa78c9a20c1e0613b5ac` 为基线。在 Actions 手动运行 **GKI 6.6.163 BORE 4.1.1 + ADIOS4 + Onyx public options**。内核版本后缀为 `6.6.163-android15-8-bore411-adios4-4k`，构建编号为 `#5`。
 
-## 已接入
+构建需要通过 `onyx_autofdo=PASS`、`onyx_public_config=PASS`、`onyx_public_image_markers=PASS` 和 `ak3_kmi_regression_check=PASS` 才会上传完整产物 `gki-6.6.163-bore411-adios4-hmbird-public`。构建产物附 `onyx-autofdo.txt`、`onyx-kmi.txt` 和 `SHA256SUMS`。若 Actions 失败，先看同名日志产物。
 
-- THP 开机默认 `madvise`。配置要求 `CONFIG_TRANSPARENT_HUGEPAGE_MADVISE=y`。[固定 ACK 的 THP 文档](https://github.com/unmoved21/android_kernel_xiaomi_onyx/blob/75935bb82f02aecb14e6ff43ac03116b7a6a4242/Documentation/admin-guide/mm/transhuge.rst)
-- 关闭 KSM 扫描器。兼容补丁保留 `mm_struct` 的原 KSM 字段、VM 事件编号、xxHash 和原 `ksm_madvise` 导出。`ksm_madvise` 使用 ACK 在关闭 KSM 时的无操作语义。[KSM 源码](https://github.com/unmoved21/android_kernel_xiaomi_onyx/blob/75935bb82f02aecb14e6ff43ac03116b7a6a4242/mm/ksm.c) · [ACK 关闭 KSM 时的定义](https://github.com/unmoved21/android_kernel_xiaomi_onyx/blob/75935bb82f02aecb14e6ff43ac03116b7a6a4242/include/linux/ksm.h)
-- 内置 Linux DAMON_RECLAIM，用于后台冷页回收和按空闲内存比例触发的三档水位。运行默认关闭。`enabled`、`min_age`、`quota_ms`、`quota_sz` 和三个 `wmarks_*` 阈值位于 `/sys/module/damon_reclaim/parameters/`。系统全局 `vm.watermark_scale_factor` 和 `vm.watermark_boost_factor` 使用现有 ACK 接口。[DAMON 使用说明](https://github.com/unmoved21/android_kernel_xiaomi_onyx/blob/75935bb82f02aecb14e6ff43ac03116b7a6a4242/Documentation/admin-guide/mm/damon/reclaim.rst) · [VM sysctl 参考](https://github.com/unmoved21/android_kernel_xiaomi_onyx/blob/75935bb82f02aecb14e6ff43ac03116b7a6a4242/Documentation/admin-guide/sysctl/vm.rst)
-- EROFS 统计在原压缩读取 BIO 提交和完成点累计 BIO 数、提交字节、完成数和失败数。读取 `/sys/fs/erofs/<id>/iostat`。同时保留现成的 `CONFIG_F2FS_IOSTAT=y`，F2FS 的每挂载点接口可按需启用。[EROFS 公开读取路径](https://github.com/unmoved21/android_kernel_xiaomi_onyx/blob/75935bb82f02aecb14e6ff43ac03116b7a6a4242/fs/erofs/zdata.c) · [F2FS I/O 统计](https://github.com/unmoved21/android_kernel_xiaomi_onyx/blob/75935bb82f02aecb14e6ff43ac03116b7a6a4242/fs/f2fs/iostat.c)
-- 风驰由内核和 ADIOS Tuner v2.21 默认保持关闭。模块在完成开机和解锁后允许手动开启，用后台服务喂心跳。组合内核的关闭走重启，游戏自动启停待真机确认可安全关闭后再接入。[SM8735 公开供体](https://github.com/Numbersf/SCHED_PATCH/tree/sm8735) · [OnePlusOSS 头文件](https://github.com/OnePlusOSS/android_kernel_common_oneplus_sm8735/blob/fccf001b009dd3887b57f9af284376f90697885e/include/linux/sched/hmbird.h)
+- **AutoFDO**。使用固定 [ACK 6.6.163 源树](https://github.com/unmoved21/android_kernel_xiaomi_onyx/commit/75935bb82f02aecb14e6ff43ac03116b7a6a4242) 自带的 [ARM64 profile](https://github.com/unmoved21/android_kernel_xiaomi_onyx/tree/75935bb82f02aecb14e6ff43ac03116b7a6a4242/android/gki/aarch64/afdo)，SHA-256 为 `2aa4fc6ef2ff1b886e646ed29fb53a524b77b9ed74ff862bed880a1832ff7d3f`。训练样本来自 Pixel 10 的 6.6.144。CI 检查 Clang 的样本参数和 ThinLTO 的链接参数。Onyx 的性能收益需要实测。
+- **调度与内存默认项**。HMBIRD 默认关闭。MGLRU 编译开启并在启动时默认启用，THP 默认 `madvise`。KSM 扫描器及其跟踪点已从构建移除，保留结构布局、VM 计数器编号、xxHash 与 `ksm_madvise` 兼容导出，CRC 为 `0x991af594`。
+- **冷页回收与水位**。复用 Linux DAMON_RECLAIM，支持按空闲内存的三档水位、最小冷页时间和回收限额启动。内置的 `vm.watermark_scale_factor`、`vm.watermark_boost_factor` 和 PSI 也可继续使用。[DAMON 参数文档](https://github.com/unmoved21/android_kernel_xiaomi_onyx/blob/75935bb82f02aecb14e6ff43ac03116b7a6a4242/Documentation/admin-guide/mm/damon/reclaim.rst)
+- **EROFS 与 I/O 统计**。每个 EROFS 挂载点在 `/sys/fs/erofs/<id>/iostat` 提供压缩读 BIO 提交数、字节数、完成数和失败数。F2FS 保留原有 `CONFIG_F2FS_IOSTAT=y`。
 
-## 尚未接入
+本包使用公开内核接口实现表中的替代功能。各控制默认关闭，使用 root 写入。Lunar 和小米专有版本的接口、行为和性能仍有差异。
 
-- 小米公开异步回收依赖旧 LRU 的失败 folio 交接。当前默认 MGLRU 绕过该交接，供体的私用 folio 标志也缺少目标页分配器的清理保证。[MiCode 异步回收](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/58e48d87fdc02f1e2978547f75ea524962217cc5/drivers/staging/mi_async_reclaim/mi_async_reclaim.c) · [旧 LRU 交接点](https://github.com/unmoved21/android_kernel_xiaomi_onyx/blob/75935bb82f02aecb14e6ff43ac03116b7a6a4242/mm/vmscan.c#L2765-L2769) · [MGLRU 回收路径](https://github.com/unmoved21/android_kernel_xiaomi_onyx/blob/75935bb82f02aecb14e6ff43ac03116b7a6a4242/mm/vmscan.c#L5457-L5498)
-- 小米专用频率桥接、低延迟内存、全局水位和增强 I/O 未找到足以针对这套 6.6.163 移植并核对授权的完整实现。公开树中的 WALT 和 CPUFreq 接口可用于观察现有策略。[MiCode Onyx 树](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/tree/58e48d87fdc02f1e2978547f75ea524962217cc5) · [CPUFreq 文档](https://github.com/unmoved21/android_kernel_xiaomi_onyx/blob/75935bb82f02aecb14e6ff43ac03116b7a6a4242/Documentation/admin-guide/pm/cpufreq.rst)
-- 公开 MEMCOMP RFC 以 6.12 为基线，涉及替换 ZRAM/ZSWAP，作者随后撤回了系列。UMMS 缺少对应的可核验移植源。公开 KCOMPRESSD 提案涉及 swap、块设备与 ZRAM 接口。公开 F2FS 节点缓存 RFC 依赖较新的 F2FS 元数据缓存。本构建压缩路径采用现有 ZRAM + LZ4KD。[MEMCOMP RFC](https://patchew.org/linux/20261116110122.309748-1-nakixii@gmail.com/) · [KCOMPRESSD 提案](https://lkml.iu.edu/hypermail/linux/kernel/2503.0/10818.html) · [F2FS 节点缓存 RFC](https://lkml.iu.edu/hypermail/linux/kernel/2609.3/11615.html)
+| 功能 | 开关或接口 | 行为 |
+|---|---|---|
+| Lunar VFAS、Render Hint 的公开替代 | `/sys/kernel/onyx/render_hint` 接收 `TID CPU忙碌微秒 帧预算微秒`，写 `0` 清除 | 由用户态实际渲染器或性能服务提交帧数据。按负载调整该线程所在 CPU 策略的频率下限。单策略请求在约 16–200 ms 后过期，需要用户态提供持续的反馈 |
+| 小米频率桥接的公开替代 | `/sys/kernel/onyx/freq_floor` 接收 `CPU kHz 毫秒`，写 `0` 清除 | 通过 Linux CPUFreq QoS 请求频率下限，最长保持 250 ms。驱动和温控继续管理频率上限 |
+| 小米异步回收的公开实现 | `/sys/kernel/onyx/async_reclaim`，写 `1` 开启，`0` 关闭 | kswapd 可移交少量锁竞争的干净文件缓存页，最多 64 页。MGLRU 和传统 LRU 共用此路径。后台重试保留引用检查，不适合重试的页放回 LRU。[MiCode 公开参考实现](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/58e48d87fdc02f1e2978547f75ea524962217cc5/drivers/staging/mi_async_reclaim/mi_async_reclaim.c) |
+| 冷页回收 | `/sys/module/damon_reclaim/parameters/` | 设置 `min_age`、`quota_ms`、`quota_sz` 和 `wmarks_*` 后，用 `enabled` 启停 |
+| 低延迟内存、全局水位策略 | `/sys/kernel/onyx/headroom_bp`，接受 `0–50` | 按有效页数的万分比抬高低水位和高水位，使 kswapd 提早工作。最低水位照旧。写 `0` 恢复原水位计算 |
+| KCOMPRESSD 的公开替代 | `/sys/module/page_io/parameters/onyx_kcompressd`，写 `Y/N` | 将 kswapd 的小页 ZRAM 写入提交到工作队列，最多 32 个在途工作项，压力过大时走原路径 |
+| MEMCOMP/UMMS 的公开替代 | `/sys/block/zramN/onyx_repack` 接收 `起始槽位 槽位数`，每次最多 4096 槽 | 复用 ZRAM 槽位和 zsmalloc，为已标记 idle 的页面尝试次级压缩。有现成次级算法时沿用，空缺时尝试 Zstd。由用户态按需触发 |
+| F2FS 节点缓存 | `/sys/module/f2fs/parameters/onyx_node_cache`，写 `Y/N` | 最多记住 256 个现有节点页，4 KiB 页配置下约 1 MiB。命中时仍校验节点编号和校验和，内存压力或卸载时释放引用 |
+| 小米增强 I/O 的公开替代 | 活跃的 `render_hint` 同时为目标进程的 F2FS 需求读提供短时 I/O 提示 | 为普通优先级的请求设置 BE 0，ADIOS 可读取这个级别计算权重。原有 RT/IDLE 及块 cgroup 策略照常生效 |
 
-## 构建和核验
+`/sys/kernel/onyx/status` 可查看近期帧反馈、频率下限以及异步回收计数。手动 CPU 频率请求与帧反馈共用一个活动频率策略。
 
-1. 保留 CI 包内的路径，将文件提交到现有内核仓库。
-2. 在 Actions 运行 **GKI 6.6.163 BORE 4.1.1 + ADIOS4 + Onyx public options**。它会调用组合构建工作流。
-3. 提供完整的 `gki-6.6.163-bore411-adios4-hmbird-public` Actions 产物。先对照 CI 的 SHA256、Image 配置和原 AK3 vmlinux 符号，再从组合版 `#3` 比较调度和内存结构 BTF。通过后准备临时启动镜像。
+本地检查覆盖了补丁严格应用、GitHub Actions 语法、改动单元的 ARM64 编译和 AutoFDO ThinLTO 局部链接。已复算 KSM 兼容导出和变更单元中的 57 条导出 CRC。完整的 Linux LLVM 18 构建、KMI 验证和 Onyx 真机测试还需运行。

@@ -7,6 +7,11 @@ from pathlib import Path
 
 
 REQUIRED = frozenset({
+    'CONFIG_AUTOFDO_CLANG=y',
+    'CONFIG_LTO_CLANG_THIN=y',
+    'CONFIG_ONYX_PUBLIC_POLICY=y',
+    'CONFIG_CPU_FREQ=y',
+    'CONFIG_CRYPTO_ZSTD=y',
     'CONFIG_ANDROID_KABI_RESERVE=y',
     'CONFIG_DEBUG_INFO_BTF=y',
     'CONFIG_MODVERSIONS=y',
@@ -33,6 +38,10 @@ REQUIRED = frozenset({
 })
 IMAGE_MARKERS = {
     'DAMON reclaim': b'damon_reclaim.enabled\0',
+    'frame feedback': b'render_hint\0',
+    'background swap compression': b'onyx_kcompressd\0',
+    'idle swap recompression': b'onyx_repack\0',
+    'F2FS node cache': b'onyx-f2fs-nodes\0',
     'EROFS I/O statistics': (b'submitted_bios %llu\nsubmitted_bytes %llu\n'
                              b'completed_bios %llu\nfailed_bios %llu\n\0'),
 }

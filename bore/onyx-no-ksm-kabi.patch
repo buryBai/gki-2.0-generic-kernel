@@ -87,24 +87,29 @@ index a7f9d4f..54c7536 100644
  obj-$(CONFIG_SLAB) += slab.o
  obj-$(CONFIG_SLUB) += slub.o
 diff --git a/mm/ksm.c b/mm/ksm.c
-index 875fde2..c91794e 100644
+index 875fde2..bd782e4 100644
 --- a/mm/ksm.c
 +++ b/mm/ksm.c
-@@ -45,9 +45,13 @@
+@@ -45,9 +45,18 @@
  #include "internal.h"
  #include "mm_slot.h"
  
-+/* Retain the header context used to derive the ksm_madvise() CRC. */
 +#ifdef CONFIG_KSM
  #define CREATE_TRACE_POINTS
-+#endif
  #include <trace/events/ksm.h>
++#else
++/*
++ * Keep the trace and perf types visible to genksyms as they are with
++ * CREATE_TRACE_POINTS, without defining any KSM tracepoints.
++ */
++#include <linux/trace_events.h>
++#endif
  
 +#ifdef CONFIG_KSM
  #ifdef CONFIG_NUMA
  #define NUMA(x)		(x)
  #define DO_NUMA(x)	do { (x); } while (0)
-@@ -3657,3 +3661,13 @@ out:
+@@ -3657,3 +3666,13 @@ out:
  	return err;
  }
  subsys_initcall(ksm_init);

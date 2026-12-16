@@ -41,6 +41,25 @@ for config in ARM64 ARM64_4K_PAGES NET_SCH_CAKE EROFS_FS_ZIP_ZSTD ZRAM_WRITEBACK
     grep -Fx "CONFIG_$config=y" evidence/kernel.config
 done
 if [[ ${FEATURE_ONYX_PUBLIC:-0} == 1 ]]; then
+    [[ $USE_AFDO == 1 ]]
+    profile="$src/android/gki/aarch64/afdo/kernel.afdo"
+    {
+        sha256sum "$profile"
+        for unit in init/.main.o.cmd mm/.onyx_policy.o.cmd; do
+            grep -Fq -- "-fprofile-sample-use=$profile" "$out/$unit" || {
+                echo "Missing AutoFDO compile flag: $unit" >&2
+                exit 1
+            }
+            printf '%s: -fprofile-sample-use=%s\n' "$unit" "$profile"
+        done
+        grep -Fq -- "--lto-sample-profile=$profile" "$out/.vmlinux.o.cmd" || {
+            echo 'Missing ThinLTO sample profile' >&2
+            exit 1
+        }
+        printf 'vmlinux.o: --lto-sample-profile=%s\n' "$profile"
+        echo 'onyx_autofdo=PASS'
+    } > evidence/onyx-autofdo.txt
+    cat evidence/onyx-autofdo.txt
     python3 bore/verify-onyx-public-config.py evidence/kernel.config --image evidence/Image
 else
     grep -Fxq 'CONFIG_KSM=y' evidence/kernel.config
@@ -60,7 +79,7 @@ assert b'Linux version ' + release + b' ' in image, 'Kernel release mismatch'
 for marker in (b'sched_bore', b'sched_burst_penalty_scale', b'sched_burst_cache_lifetime', b'4.0.0-rc1'):
     assert marker + b'\0' in image, f'Missing Image marker: {marker!r}'
 if sys.argv[2] == '1':
-    build_number = b'4' if sys.argv[3] == '1' else b'3'
+    build_number = b'5' if sys.argv[3] == '1' else b'3'
     assert re.search(rb'Linux version ' + re.escape(release) +
                      rb' \(gki@gki-bore411-adios4-hmbird\) [ -~]+ #' + build_number +
                      rb' SMP [ -~]+\n\0', image), 'Wrong HMBIRD build banner'
@@ -88,6 +107,9 @@ with ZipFile(sys.argv[1]) as package:
         assert package.getinfo(name).external_attr >> 16 & 0o111, f'{name} lacks executable permissions'
 PY
 extra_evidence=()
+if [[ ${FEATURE_ONYX_PUBLIC:-0} == 1 ]]; then
+    extra_evidence+=(onyx-autofdo.txt)
+fi
 if [[ ${FEATURE_HMBIRD:-0} == 1 ]]; then
     grep -Fxq 'CONFIG_HMBIRD_SCHED=y' evidence/kernel.config
     grep -Fxq 'CONFIG_MODVERSIONS=y' evidence/kernel.config
@@ -125,7 +147,7 @@ fi
     fi
     if [[ ${FEATURE_ONYX_PUBLIC:-0} == 1 ]]; then
         printf 'FEATURE_ONYX_PUBLIC=1\n'
-        sha256sum bore/onyx-no-ksm-kabi.patch bore/onyx-erofs-iostat.patch bore/verify-onyx-public-config.py
+        sha256sum bore/onyx-no-ksm-kabi.patch bore/onyx-erofs-iostat.patch bore/onyx-public-policy.patch bore/verify-onyx-public-config.py
     fi
     /usr/lib/llvm-18/bin/clang --version
     /usr/lib/llvm-18/bin/ld.lld --version
