@@ -151,6 +151,9 @@ fi
         sha256sum bore/onyx-hmbird-heartbeat-bore411.patch bore/onyx-hmbird-stability.patch \
             bore/onyx-hmbird-disable-diag.patch \
              onyx-fengchi-check/{verify_bore_hmbird_kmi.py,compare_vendor_kmi.py,onyx-miport-vendor-kmi.json,bore411-adios4-baseline.symvers.gz}
+        if [[ -n ${ACK_UPDATE:-} ]]; then
+            sha256sum bore/onyx-6.6.165-kmi.patch
+        fi
     fi
     if [[ ${FEATURE_ONYX_PUBLIC:-0} == 1 ]]; then
         printf 'FEATURE_ONYX_PUBLIC=1\n'

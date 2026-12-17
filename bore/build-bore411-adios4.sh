@@ -636,6 +636,14 @@ if [[ -n ${ACK_UPDATE:-} ]]; then
     git -C "$KERNEL_SRC" apply --3way --index "$GKI_ROOT/ack-update.patch"
     grep -Fxq 'SUBLEVEL = 165' "$KERNEL_SRC/Makefile"
 fi
+if [[ ${FEATURE_ONYX_PUBLIC:-0} == 1 && -n ${ACK_UPDATE:-} ]]; then
+    [[ "$ACK_UPDATE" == 212c9ae8e217ddecb897bcd3d994c564b3103e97 ]] \
+        || die "The Onyx KMI patch is pinned to ACK_UPDATE=212c9ae8e217ddecb897bcd3d994c564b3103e97"
+    kmi_patch="$REPO_ROOT/bore/onyx-6.6.165-kmi.patch"
+    log "Applying Onyx 6.6.165 KMI compatibility patch"
+    git -C "$KERNEL_SRC" apply --check --whitespace=error "$kmi_patch"
+    git -C "$KERNEL_SRC" apply --whitespace=error "$kmi_patch"
+fi
 if [ "${FEATURE_BORE:-0}" = 1 ]; then
     bore_patch="${BORE_PATCH:-$REPO_ROOT/bore/android15-6.6-bore.patch}"
     if [ "${BORE_DEFAULT:-0}" = 1 ]; then
