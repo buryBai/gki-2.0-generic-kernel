@@ -1,9 +1,10 @@
-# Onyx 6.6.163 公开源码构建 #5
+# Onyx 6.6.163 公开源码构建 #6
 
-将压缩包内的文件按原路径提交到 [buryBai/gki-2.0-generic-kernel](https://github.com/buryBai/gki-2.0-generic-kernel) 的 `main`。本包以 `82466700731d10b1e661fa78c9a20c1e0613b5ac` 为基线。在 Actions 手动运行 **GKI 6.6.163 BORE 4.1.1 + ADIOS4 + Onyx public options**。内核版本后缀为 `6.6.163-android15-8-bore411-adios4-4k`，构建编号为 `#5`。
+将包内文件按原路径更新到 `buryBai/gki-2.0-generic-kernel`。本包以已通过 CI 的 #5 源提交 `7550e59d53a2863fbab41d6fdf28e72cdcf95602` 为基线。在 Actions 手动运行 **GKI 6.6.163 BORE 4.1.1 + ADIOS4 + Onyx public #6 (HMBIRD stability)**。内核版本后缀保持 `6.6.163-android15-8-bore411-adios4-4k`，构建编号为 `#6`。
 
 构建需要通过 `onyx_autofdo=PASS`、`onyx_public_config=PASS`、`onyx_public_image_markers=PASS` 和 `ak3_kmi_regression_check=PASS` 才会上传完整产物 `gki-6.6.163-bore411-adios4-hmbird-public`。构建产物附 `onyx-autofdo.txt`、`onyx-kmi.txt` 和 `SHA256SUMS`。若 Actions 失败，先看同名日志产物。
 
+- **风驰稳定性候选**。看门狗发现异常后只提交一次，经 IRQ work 唤醒原生 FIFO 退出线程，减少对普通工作队列的依赖。系统挂起前先交回原生调度并释放风驰的 CPU 热插拔限制，唤醒后保持关闭；若一秒内没确认交接，取消本次挂起。默认关闭，未做真机长测。
 - **AutoFDO**。使用固定 [ACK 6.6.163 源树](https://github.com/unmoved21/android_kernel_xiaomi_onyx/commit/75935bb82f02aecb14e6ff43ac03116b7a6a4242) 自带的 [ARM64 profile](https://github.com/unmoved21/android_kernel_xiaomi_onyx/tree/75935bb82f02aecb14e6ff43ac03116b7a6a4242/android/gki/aarch64/afdo)，SHA-256 为 `2aa4fc6ef2ff1b886e646ed29fb53a524b77b9ed74ff862bed880a1832ff7d3f`。训练样本来自 Pixel 10 的 6.6.144。CI 检查 Clang 的样本参数和 ThinLTO 的链接参数。Onyx 的性能收益需要实测。
 - **调度与内存默认项**。HMBIRD 默认关闭。MGLRU 编译开启并在启动时默认启用，THP 默认 `madvise`。KSM 扫描器及其跟踪点已从构建移除，保留结构布局、VM 计数器编号、xxHash 与 `ksm_madvise` 兼容导出，CRC 为 `0x991af594`。
 - **冷页回收与水位**。复用 Linux DAMON_RECLAIM，支持按空闲内存的三档水位、最小冷页时间和回收限额启动。内置的 `vm.watermark_scale_factor`、`vm.watermark_boost_factor` 和 PSI 也可继续使用。[DAMON 参数文档](https://github.com/unmoved21/android_kernel_xiaomi_onyx/blob/75935bb82f02aecb14e6ff43ac03116b7a6a4242/Documentation/admin-guide/mm/damon/reclaim.rst)
