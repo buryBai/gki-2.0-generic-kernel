@@ -1,4 +1,4 @@
-name: GKI 6.6.163 BORE 4.1.1 + ADIOS4 + Onyx public options
+name: 'GKI 6.6.163 BORE 4.1.1 + ADIOS4 + Onyx public #6 (HMBIRD stability)'
 
 on:
   workflow_dispatch:
