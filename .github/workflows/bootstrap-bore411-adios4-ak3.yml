@@ -26,7 +26,7 @@ jobs:
       ADIOS_PATCH_URL: https://github.com/brokestar233/android_kernel_common_oneplus_sm8750/commit/21a2f5acd267b59caf06620a38df69aef9b6483e.patch
       KBUILD_BUILD_USERNAME: gki
       KBUILD_BUILD_HOSTNAME: gki-bore411-adios4
-      KBUILD_BUILD_VERSION: ${{ inputs.onyx_public && '5' || inputs.hmbird && '3' || '1' }}
+      KBUILD_BUILD_VERSION: ${{ inputs.onyx_public && '6' || inputs.hmbird && '3' || '1' }}
       KBUILD_BUILD_TIMESTAMP: 'Thu Jan  1 00:00:00 UTC 1970'
       SUSFS: '1'
       FEATURES: '3'
@@ -72,8 +72,9 @@ jobs:
             sed -i '/^kernel\.string=/s/$/ + Onyx HMBIRD/' ak3/anykernel.sh
           fi
           if [[ $FEATURE_ONYX_PUBLIC == 1 ]]; then
+            printf '  + Onyx public #6 / HMBIRD recovery / AutoFDO\n' >> ak3/banner
             printf '  + DAMON reclaim / EROFS I/O statistics / THP madvise\n' >> ak3/banner
-            sed -i '/^kernel\.string=/s/$/ (Onyx public profile)/' ak3/anykernel.sh
+            sed -i '/^kernel\.string=/s/$/ (Onyx public #6)/' ak3/anykernel.sh
           fi
       - name: Install LLVM 18 and kernel build dependencies
         run: |
