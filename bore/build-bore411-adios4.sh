@@ -628,6 +628,14 @@ if [ -n "${COMMON_SOURCE_MANIFEST:-}" ]; then
             || die "BORE 和风驰应用前的源码与原版 AK3 不一致"
     fi
 fi
+if [[ -n ${ACK_UPDATE:-} ]]; then
+    log "Integrating ACK $ACK_COMMIT..$ACK_UPDATE"
+    git -C "$KERNEL_SRC" fetch --depth=1 "$ACK_REPO" "$ACK_COMMIT" "$ACK_UPDATE"
+    git -C "$KERNEL_SRC" diff --binary --full-index --no-renames "$ACK_COMMIT" "$ACK_UPDATE" > "$GKI_ROOT/ack-update.patch"
+    git -C "$KERNEL_SRC" add -u
+    git -C "$KERNEL_SRC" apply --3way --index "$GKI_ROOT/ack-update.patch"
+    grep -Fxq 'SUBLEVEL = 165' "$KERNEL_SRC/Makefile"
+fi
 if [ "${FEATURE_BORE:-0}" = 1 ]; then
     bore_patch="${BORE_PATCH:-$REPO_ROOT/bore/android15-6.6-bore.patch}"
     if [ "${BORE_DEFAULT:-0}" = 1 ]; then

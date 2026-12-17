@@ -16,7 +16,9 @@ mkdir -p evidence
 shopt -s nullglob
 packages=("$dist"/AK3_*.zip)
 [[ ${#packages[@]} == 1 ]] || { echo 'Expected exactly one AK3 zip' >&2; exit 1; }
-package="evidence/AK3_GKI_6.6.163-$VARIANT.zip"
+version=6.6.163
+if [[ -n ${ACK_UPDATE:-} ]]; then version=6.6.165; fi
+package="evidence/AK3_GKI_$version-$VARIANT.zip"
 cp -- "${packages[0]}" "$package"
 cp -- "$image" evidence/Image
 cp -- "$out/.config" evidence/kernel.config
@@ -64,7 +66,7 @@ if [[ ${FEATURE_ONYX_PUBLIC:-0} == 1 ]]; then
 else
     grep -Fxq 'CONFIG_KSM=y' evidence/kernel.config
 fi
-python3 - "$package" "${FEATURE_HMBIRD:-0}" "${FEATURE_ONYX_PUBLIC:-0}" <<'PY'
+python3 - "$package" "${FEATURE_HMBIRD:-0}" "${FEATURE_ONYX_PUBLIC:-0}" "$version" <<'PY'
 import gzip
 import re
 import sys
@@ -74,12 +76,12 @@ from zipfile import ZipFile
 image = Path('evidence/Image').read_bytes()
 release = Path('evidence/kernel.release').read_bytes().strip()
 assert image[56:60] == b'ARM\x64', 'Invalid arm64 Image header'
-assert release == b'6.6.163-android15-8-bore411-adios4-4k', release
+assert release == sys.argv[4].encode() + b'-android15-8-bore411-adios4-4k', release
 assert b'Linux version ' + release + b' ' in image, 'Kernel release mismatch'
 for marker in (b'sched_bore', b'sched_burst_penalty_scale', b'sched_burst_cache_lifetime', b'4.0.0-rc1'):
     assert marker + b'\0' in image, f'Missing Image marker: {marker!r}'
 if sys.argv[2] == '1':
-    build_number = b'6' if sys.argv[3] == '1' else b'3'
+    build_number = b'7' if sys.argv[4] == '6.6.165' else b'6' if sys.argv[3] == '1' else b'3'
     assert re.search(rb'Linux version ' + re.escape(release) +
                      rb' \(gki@gki-bore411-adios4-hmbird\) [ -~]+ #' + build_number +
                      rb' SMP [ -~]+\n\0', image), 'Wrong HMBIRD build banner'
@@ -124,6 +126,7 @@ if [[ ${FEATURE_HMBIRD:-0} == 1 ]]; then
     extra_evidence+=(onyx-kmi.txt)
 fi
 {
+    if [[ -n ${ACK_UPDATE:-} ]]; then printf 'ACK_UPDATE=%s\n' "$ACK_UPDATE"; fi
     printf 'ACK_COMMIT=%s\n' "$ACK_COMMIT"
     printf 'KSU_REF=%s\nSUSFS_REF=%s\nLZ4K_RAW=%s\nBBR3_PATCH_URL=%s\nADIOS_PATCH_URL=%s\n' \
         "$KSU_REF" "$SUSFS_REF" "$LZ4K_RAW" "$BBR3_PATCH_URL" "$ADIOS_PATCH_URL"
