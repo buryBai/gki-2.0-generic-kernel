@@ -55,6 +55,7 @@ jobs:
                   if entry.startswith(('scripts/', 'ak3/')):
                       archive.extract(entry)
           PY
+          git apply --whitespace=nowarn bore/hmbird-6.6.165-context.patch
           install -m 644 bore/features-adios4-ack.sh scripts/features.sh
           install -m 644 bore/build-bore411-adios4.sh scripts/build-sukisu-ak3.sh
           install -m 644 bore/integrate-sukisu.sh scripts/integrate-sukisu.sh
