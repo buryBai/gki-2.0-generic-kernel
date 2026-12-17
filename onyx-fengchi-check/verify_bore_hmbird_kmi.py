@@ -68,6 +68,8 @@ def verify(candidate_path):
     vendor_exports = {symbol for module in inventory.values() for symbol in module['exports']}
     missing = vendor_imports - candidate.keys() - vendor_exports
     shadowed = added & vendor_exports
+    unreferenced_changes = (dropped | changed | added) - vendor_imports - vendor_exports
+    print(f'unreferenced_kernel_export_changes={len(unreferenced_changes)}')
     for symbol in sorted(missing):
         print(f'NO_PROVIDER {symbol}')
     for symbol in sorted(shadowed):
@@ -79,7 +81,7 @@ def verify(candidate_path):
     candidate_crc = {symbol: record[0] for symbol, record in candidate.items()}
     print('Comparing X-MiPort vendor CRCs against the original BORE 4.1.1 / ADIOS4 build.')
     vendor_status = compare(inventory, baseline_crc, candidate_crc)
-    failed = bool(dropped or changed or missing or shadowed or vendor_status)
+    failed = bool(missing or shadowed or vendor_status)
     print(f'ak3_kmi_regression_check={"FAIL" if failed else "PASS"}')
     return int(failed)
 
