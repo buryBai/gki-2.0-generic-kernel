@@ -81,7 +81,7 @@ assert b'Linux version ' + release + b' ' in image, 'Kernel release mismatch'
 for marker in (b'sched_bore', b'sched_burst_penalty_scale', b'sched_burst_cache_lifetime', b'4.0.0-rc1'):
     assert marker + b'\0' in image, f'Missing Image marker: {marker!r}'
 if sys.argv[2] == '1':
-    build_number = b'7' if sys.argv[4] == '6.6.165' else b'6' if sys.argv[3] == '1' else b'3'
+    build_number = b'8' if sys.argv[4] == '6.6.165' else b'6' if sys.argv[3] == '1' else b'3'
     assert re.search(rb'Linux version ' + re.escape(release) +
                      rb' \(gki@gki-bore411-adios4-hmbird\) [ -~]+ #' + build_number +
                      rb' SMP [ -~]+\n\0', image), 'Wrong HMBIRD build banner'
@@ -149,7 +149,7 @@ fi
     if [[ ${FEATURE_HMBIRD:-0} == 1 ]]; then
         printf 'FEATURE_HMBIRD=1\n'
         sha256sum bore/onyx-hmbird-heartbeat-bore411.patch bore/onyx-hmbird-stability.patch \
-            bore/onyx-hmbird-disable-diag.patch \
+            bore/onyx-hmbird-disable-diag.patch bore/onyx-hmbird-walt-drain.patch \
              onyx-fengchi-check/{verify_bore_hmbird_kmi.py,compare_vendor_kmi.py,onyx-miport-vendor-kmi.json,bore411-adios4-baseline.symvers.gz}
         if [[ -n ${ACK_UPDATE:-} ]]; then
             sha256sum bore/onyx-6.6.165-kmi.patch
