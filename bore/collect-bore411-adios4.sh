@@ -79,7 +79,7 @@ assert b'Linux version ' + release + b' ' in image, 'Kernel release mismatch'
 for marker in (b'sched_bore', b'sched_burst_penalty_scale', b'sched_burst_cache_lifetime', b'4.0.0-rc1'):
     assert marker + b'\0' in image, f'Missing Image marker: {marker!r}'
 if sys.argv[2] == '1':
-    build_number = b'5' if sys.argv[3] == '1' else b'3'
+    build_number = b'6' if sys.argv[3] == '1' else b'3'
     assert re.search(rb'Linux version ' + re.escape(release) +
                      rb' \(gki@gki-bore411-adios4-hmbird\) [ -~]+ #' + build_number +
                      rb' SMP [ -~]+\n\0', image), 'Wrong HMBIRD build banner'
@@ -94,6 +94,10 @@ if sys.argv[2] == '1':
                    b'onyx_hmbird: disable diag fork write lock end\n',
                    b'onyx_hmbird: disable diag cpuhp reenable end\n'):
         assert marker + b'\0' in image, f'Missing HMBIRD marker: {marker!r}'
+if sys.argv[3] == '1':
+    for marker in (b'onyx_hmbird: suspend rollback requested\n',
+                   b'onyx_hmbird: suspend deferred; rollback incomplete\n'):
+        assert marker + b'\0' in image, f'Missing HMBIRD recovery marker: {marker!r}'
 start = image.index(b'IKCFG_ST') + len(b'IKCFG_ST')
 end = image.index(b'IKCFG_ED', start)
 embedded = gzip.decompress(image[start:end])
@@ -147,6 +151,7 @@ fi
     fi
     if [[ ${FEATURE_ONYX_PUBLIC:-0} == 1 ]]; then
         printf 'FEATURE_ONYX_PUBLIC=1\n'
+        sha256sum bore/onyx-hmbird-recovery.patch
         sha256sum bore/onyx-no-ksm-kabi.patch bore/onyx-erofs-iostat.patch bore/onyx-public-policy.patch bore/verify-onyx-public-config.py
     fi
     /usr/lib/llvm-18/bin/clang --version
