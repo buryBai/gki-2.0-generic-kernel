@@ -68,9 +68,11 @@ jobs:
             sed -i '/^kernel\.string=/s/$/ + Onyx HMBIRD/' ak3/anykernel.sh
           fi
           if [[ $FEATURE_ONYX_PUBLIC == 1 ]]; then
-            printf '  + Onyx public #8 / HMBIRD WALT drain fix / AutoFDO\n' >> ak3/banner
+            printf '  + Onyx public #%s / HMBIRD WALT drain fix / AutoFDO\n' "$KBUILD_BUILD_VERSION" >> ak3/banner
             printf '  + DAMON reclaim / EROFS I/O statistics / THP madvise\n' >> ak3/banner
-            sed -i '/^kernel\.string=/s/$/ (Onyx public #7)/' ak3/anykernel.sh
+            sed -i "/^kernel\\.string=/s/\$/ (Onyx public #${KBUILD_BUILD_VERSION})/" ak3/anykernel.sh
+            grep -Fq "Onyx public #${KBUILD_BUILD_VERSION}" ak3/banner
+            grep -Fq "(Onyx public #${KBUILD_BUILD_VERSION})" ak3/anykernel.sh
           fi
       - name: Install LLVM 18 and kernel build dependencies
         run: |
