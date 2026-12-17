@@ -370,7 +370,7 @@ build_config() {
     fi
 
     if [ "$FEATURE_ONYX_PUBLIC" = 1 ]; then
-        [ "$USE_AFDO" = 1 ] || die "Onyx #5 必须使用 ACK AutoFDO profile"
+        [ "$USE_AFDO" = 1 ] || die "Onyx 公版必须使用 ACK AutoFDO profile"
         "$KERNEL_SRC/scripts/config" --file "$cfg" \
             -e AUTOFDO_CLANG -e LRU_GEN -e LRU_GEN_ENABLED \
             -e ONYX_PUBLIC_POLICY \
@@ -663,7 +663,8 @@ if [ "$FEATURE_HMBIRD" = 1 ]; then
     done
 fi
 if [ "$FEATURE_ONYX_PUBLIC" = 1 ]; then
-    for public_patch in onyx-no-ksm-kabi.patch onyx-erofs-iostat.patch onyx-public-policy.patch; do
+    for public_patch in onyx-hmbird-recovery.patch onyx-no-ksm-kabi.patch \
+                        onyx-erofs-iostat.patch onyx-public-policy.patch; do
         log "应用 $public_patch"
         git -C "$KERNEL_SRC" apply --check --whitespace=error "$REPO_ROOT/bore/$public_patch"
         git -C "$KERNEL_SRC" apply --whitespace=error "$REPO_ROOT/bore/$public_patch"
