@@ -1,46 +1,46 @@
 #!/system/bin/sh
 
 # Android-compatible flock lookup and a directory-lock fallback.
-hmbird_fallback_lock() {
-    hmbird_fallback_lock_dir=$1.d
-    mkdir -p "${hmbird_fallback_lock_dir%/*}" 2>/dev/null || return 2
-    if [ -d "$hmbird_fallback_lock_dir" ]; then
-        hmbird_fallback_owner=$(cat "$hmbird_fallback_lock_dir/pid" 2>/dev/null)
-        case "$hmbird_fallback_owner" in
+adios_fallback_lock() {
+    adios_fallback_lock_dir=$1.d
+    mkdir -p "${adios_fallback_lock_dir%/*}" 2>/dev/null || return 2
+    if [ -d "$adios_fallback_lock_dir" ]; then
+        adios_fallback_owner=$(cat "$adios_fallback_lock_dir/pid" 2>/dev/null)
+        case "$adios_fallback_owner" in
             ''|*[!0-9]*) return 1 ;;
-            *) kill -0 "$hmbird_fallback_owner" 2>/dev/null && return 1 ;;
+            *) kill -0 "$adios_fallback_owner" 2>/dev/null && return 1 ;;
         esac
-        rm -f "$hmbird_fallback_lock_dir/pid" 2>/dev/null || return 1
-        rmdir "$hmbird_fallback_lock_dir" 2>/dev/null || return 1
+        rm -f "$adios_fallback_lock_dir/pid" 2>/dev/null || return 1
+        rmdir "$adios_fallback_lock_dir" 2>/dev/null || return 1
     fi
-    mkdir "$hmbird_fallback_lock_dir" 2>/dev/null || return 1
-    printf '%s\n' "$$" > "$hmbird_fallback_lock_dir/pid" || {
-        rm -f "$hmbird_fallback_lock_dir/pid" 2>/dev/null
-        rmdir "$hmbird_fallback_lock_dir" 2>/dev/null
+    mkdir "$adios_fallback_lock_dir" 2>/dev/null || return 1
+    printf '%s\n' "$$" > "$adios_fallback_lock_dir/pid" || {
+        rm -f "$adios_fallback_lock_dir/pid" 2>/dev/null
+        rmdir "$adios_fallback_lock_dir" 2>/dev/null
         return 2
     }
-    hmbird_fallback_lock_active=1
-    trap 'hmbird_fallback_release' EXIT HUP INT TERM
+    adios_fallback_lock_active=1
+    trap 'adios_fallback_release' EXIT HUP INT TERM
     return 0
 }
 
-hmbird_fallback_release() {
-    [ "${hmbird_fallback_lock_active:-0}" = 1 ] || return 0
-    rm -f "$hmbird_fallback_lock_dir/pid" 2>/dev/null
-    rmdir "$hmbird_fallback_lock_dir" 2>/dev/null
-    hmbird_fallback_lock_active=0
+adios_fallback_release() {
+    [ "${adios_fallback_lock_active:-0}" = 1 ] || return 0
+    rm -f "$adios_fallback_lock_dir/pid" 2>/dev/null
+    rmdir "$adios_fallback_lock_dir" 2>/dev/null
+    adios_fallback_lock_active=0
 }
 
-hmbird_fallback_probe() {
-    hmbird_fallback_probe_dir=$1.d
-    [ -d "$hmbird_fallback_probe_dir" ] || return 0
-    hmbird_fallback_owner=$(cat "$hmbird_fallback_probe_dir/pid" 2>/dev/null)
-    case "$hmbird_fallback_owner" in
+adios_fallback_probe() {
+    adios_fallback_probe_dir=$1.d
+    [ -d "$adios_fallback_probe_dir" ] || return 0
+    adios_fallback_owner=$(cat "$adios_fallback_probe_dir/pid" 2>/dev/null)
+    case "$adios_fallback_owner" in
         ''|*[!0-9]*) return 1 ;;
-        *) kill -0 "$hmbird_fallback_owner" 2>/dev/null && return 1 ;;
+        *) kill -0 "$adios_fallback_owner" 2>/dev/null && return 1 ;;
     esac
-    rm -f "$hmbird_fallback_probe_dir/pid" 2>/dev/null || return 1
-    rmdir "$hmbird_fallback_probe_dir" 2>/dev/null || return 1
+    rm -f "$adios_fallback_probe_dir/pid" 2>/dev/null || return 1
+    rmdir "$adios_fallback_probe_dir" 2>/dev/null || return 1
 }
 
 hmbird_find_flock() {
