@@ -1,7 +1,7 @@
 #!/system/bin/sh
 # Bounded, explicit runtime controls for the Onyx public kernel.
 MODDIR=${0%/*}
-. "$MODDIR/lock-helper.sh"
+. "$MODDIR/hmbird.sh"
 SYS=/sys
 PROC=/proc
 RUNLOCK=/data/adb/adios_tuner_onyx_runtime.lock
@@ -130,7 +130,7 @@ checked() {
 lock_runtime() {
     umask 077
     if ! hmbird_find_flock; then
-        hmbird_fallback_lock "$RUNLOCK" || {
+        adios_fallback_lock "$RUNLOCK" || {
             fail '无法取得运行时锁，未写入设置。'
             return 1
         }
@@ -152,10 +152,12 @@ snapshot() {
     build_release=$(first "$PROC/sys/kernel/osrelease")
     emit onyx_protocol 1
     emit persistence 1
+    probe autostart_access "$PROC/hmbird_sched/scx_enable"
+    if grep -qx 'autostart=autostart 1' "$PREFS" 2>/dev/null; then emit autostart 1; else emit autostart 0; fi
     emit saved_count "$(awk 'END {print NR+0}' "$PREFS" 2>/dev/null || echo 0)"
     if [ -r "$PREFS" ]; then
         while IFS='=' read -r pref_key pref_args; do
-            case "$pref_key" in async|headroom|thp|kcompressd|nodecache|damon|damon-tune|f2fs-stat.*|f2fs-period.*)
+            case "$pref_key" in async|headroom|thp|kcompressd|nodecache|damon|damon-tune|autostart|f2fs-stat.*|f2fs-period.*)
                 emit "saved_$pref_key" "$pref_args" ;;
             esac
         done < "$PREFS"
@@ -181,10 +183,11 @@ snapshot() {
     fi
     if is_target "$build_number"; then emit target 1; else emit target 0; fi
     cfg | awk '
-      /^CONFIG_(AUTOFDO_CLANG|LTO_CLANG_THIN|ONYX_PUBLIC_POLICY|ONYX_EROFS_IOSTAT|F2FS_IOSTAT|LRU_GEN_ENABLED|TRANSPARENT_HUGEPAGE_MADVISE|KSM|ZRAM_TRACK_ENTRY_ACTIME|IRQ_WORK|PM_SLEEP|MODVERSIONS)=[ym]$/ {print}
-      /^# CONFIG_(AUTOFDO_CLANG|LTO_CLANG_THIN|ONYX_PUBLIC_POLICY|ONYX_EROFS_IOSTAT|F2FS_IOSTAT|LRU_GEN_ENABLED|TRANSPARENT_HUGEPAGE_MADVISE|KSM|ZRAM_TRACK_ENTRY_ACTIME|IRQ_WORK|PM_SLEEP|MODVERSIONS) is not set$/ {print $2 "=n"}
+      /^CONFIG_(AUTOFDO_CLANG|LTO_CLANG_THIN|ONYX_PUBLIC_POLICY|ONYX_EROFS_IOSTAT|F2FS_IOSTAT|LRU_GEN_ENABLED|TRANSPARENT_HUGEPAGE_MADVISE|KSM|ZRAM_TRACK_ENTRY_ACTIME|HMBIRD_SCHED|IRQ_WORK|PM_SLEEP|MODVERSIONS)=[ym]$/ {print}
+      /^# CONFIG_(AUTOFDO_CLANG|LTO_CLANG_THIN|ONYX_PUBLIC_POLICY|ONYX_EROFS_IOSTAT|F2FS_IOSTAT|LRU_GEN_ENABLED|TRANSPARENT_HUGEPAGE_MADVISE|KSM|ZRAM_TRACK_ENTRY_ACTIME|HMBIRD_SCHED|IRQ_WORK|PM_SLEEP|MODVERSIONS) is not set$/ {print $2 "=n"}
       /^CONFIG_ARM64=y$/ {print "config_readable=1"}'
     field bore "$PROC/sys/kernel/sched_bore"
+    field hmbird "$PROC/hmbird_sched/scx_enable"
     field mglru_mask "$SYS/kernel/mm/lru_gen/enabled"
     field onyx_status "$PUB/status"
     for pair in async:async_reclaim headroom:headroom_bp; do
@@ -308,6 +311,9 @@ if [ "${ONYX_RESTORING:-0}" != 1 ]; then lock_runtime || exit 1; fi
 if [ "$command" = boot ] && [ "$#" -eq 0 ]; then restore_runtime; exit $?; fi
 
 case "$command" in
+    autostart)
+        [ "$#" -eq 1 ] && boolean "$1" || exit 2
+        save_runtime "$@" || exit 1 ;;
     async|headroom|kcompressd|nodecache|thp|damon)
         [ "$#" -eq 1 ] || exit 2
         case "$command" in
