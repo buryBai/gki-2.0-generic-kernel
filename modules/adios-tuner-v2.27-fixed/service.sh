@@ -18,5 +18,7 @@ if [ "$(getprop sys.boot_completed)" = 1 ]; then
         cp "$LOG" "$LOGDIR/boot.log"
     fi
 fi
-exit 0
+
+# The heartbeat service also handles an explicitly saved autostart preference.
+exec /system/bin/sh "$MODDIR/apply.sh" hmbird-service </dev/null >> "$LOG" 2>&1
 
