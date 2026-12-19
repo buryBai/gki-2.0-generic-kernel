@@ -24,6 +24,8 @@ let pending = false;
 let livePoll = null;
 let callbackId = 0;
 let liveTimer;
+const hmbirdDisplayed = {};
+const hmbirdYieldPattern = /^([01]) (30|60|90|120) ([1-9]|1[0-9]|20)$/;
 
 function livePageVisible() {
     return !document.hidden && byId("logs").hidden;
@@ -56,7 +58,7 @@ async function updateLive() {
 }
 
 function receiveLive(next) {
-    if (!["bore", "ksm", "cc"].every(key => key in next)) {
+    if (!["bore", "ksm", "cc", "hmbird"].every(key => key in next)) {
         throw new Error("未收到实时状态。");
     }
     live = next;
@@ -106,7 +108,7 @@ function run(command) {
             } else if (returned && typeof returned === "object" && "errno" in returned) {
                 result(returned.errno, returned.stdout, returned.stderr);
             } else if (typeof returned === "string" &&
-                ((command === "stat" && returned.startsWith("kernel=")) || (command === "live" && returned.includes("bore=")) ||
+                ((command === "stat" && returned.startsWith("kernel=")) || (command === "live" && returned.includes("hmbird=")) ||
                     (command === "onyx status" && returned.startsWith("onyx_protocol=")) ||
                     (command === "diagnostics" && returned.startsWith("report_path=")))) {
                 finish(null, returned.trim());
@@ -228,6 +230,98 @@ function decimal(value) { return typeof value === "string" && /^(0|[1-9][0-9]*)$
 function validDecimal(value, max) { return decimal(value) && Number(value) <= max; }
 function mib(value, unit) {
     return /^\d+$/.test(value || "") ? `${(Number(value) / unit).toFixed(1)} MiB` : "—";
+}
+
+function hmbirdLabel() {
+    if (liveState === "stale") return "状态读取失败";
+    switch (live.hmbird) {
+        case "0": return "已关闭";
+        case "1": return "已开启";
+        case "missing": return "未检测到接口";
+        case "unreadable": return "接口不可读";
+        case "unknown": return "状态值不受支持";
+        default: return "读取中";
+    }
+}
+
+function validMisfit(value) {
+    return /^[1-9][0-9]{0,3}$/.test(value) && Number(value) <= 1024;
+}
+
+function displayHmbirdValue(name, value) {
+    if (hmbirdDisplayed[name] === value) return;
+    byId(`hmbird-${name}`).value = value;
+    hmbirdDisplayed[name] = value;
+}
+
+function hmbirdPreemptLabel(value) {
+    return value === "1" ? "按任务标签优先级" : "默认策略";
+}
+
+function hmbirdYieldLabel([, enabled, fps, room]) {
+    return `${enabled === "1" ? "开启" : "关闭"} · ${fps} FPS · ${Number(room) * 5} µs`;
+}
+
+function renderHmbird() {
+    const online = liveState === "fresh" && binary(live.hmbird);
+    metric("hmbird-state", hmbirdLabel());
+    metric("hmbird-panel-state", hmbirdLabel());
+    let detail = "";
+    if (liveState === "stale") {
+        detail = "实时读取失败。状态恢复后可继续调校。";
+    } else if (live.hmbird === "missing") {
+        detail = "当前内核未提供风驰控制接口。";
+    } else if (online) {
+        if (live.hmbird_switch_writable !== "1") detail = "当前管理器无法写入风驰开关。";
+        else if (live.hmbird_heartbeat === "disabled") detail = "内核心跳保护已关闭。";
+        else if (live.hmbird_heartbeat !== "enabled") detail = "内核心跳接口不可用。";
+        else if (live.hmbird === "1" && live.hmbird_managed === "1") {
+            const age = Number(live.hmbird_feed_age);
+            detail = age < 1 ? "开机服务正在喂心跳，最近一次不到 1 秒前。" : `开机服务正在喂心跳，最近一次约 ${age} 秒前。`;
+        } else if (live.hmbird === "1") detail = "未收到开机服务的近期心跳记录。";
+        else if (live.hmbird_service_ready !== "1") detail = "心跳服务未就绪。覆盖安装后，请重新启动到支持风驰的内核。";
+        else detail = "心跳服务已就绪。";
+    }
+    byId("hmbird-detail").textContent = detail;
+    const bootPolicy = "解锁后可手动开启，自动开启设置位于 Onyx 页面。";
+    byId("hmbird-switch-note").textContent = online && live.hmbird_disable_mode === "next-boot" ?
+        `${bootPolicy} 此内核开启风驰后需重启才能关闭。` : bootPolicy;
+
+    const preemptAvailable = online && binary(live.hmbird_preempt);
+    const yieldParams = online && hmbirdYieldPattern.exec(live.hmbird_yield);
+    const misfitAvailable = online && validMisfit(live.hmbird_misfit);
+    byId("hmbird-tuning").hidden = !online;
+    byId("hmbird-preempt-panel").hidden = !preemptAvailable;
+    byId("hmbird-yield-panel").hidden = !yieldParams;
+    byId("hmbird-misfit-panel").hidden = !misfitAvailable;
+    byId("hmbird-tune-note").textContent = preemptAvailable || yieldParams || misfitAvailable ?
+        `${live.hmbird === "0" ? "开启风驰后可应用调校。" : ""}应用并回读成功后保存，模块下次启用风驰时恢复。` :
+        "当前内核没有开放可识别的调校项。";
+
+    if (preemptAvailable) {
+        displayHmbirdValue("preempt", live.hmbird_preempt);
+        const saved = live.hmbird_preempt_saved;
+        byId("hmbird-preempt-current").textContent =
+            `当前使用${hmbirdPreemptLabel(live.hmbird_preempt)}${live.hmbird_preempt_writable === "1" ? "" : "（只读）"} · ${binary(saved) ? `已保存 ${hmbirdPreemptLabel(saved)}` : "尚未保存"}`;
+    }
+    if (yieldParams) {
+        const [, enabled, fps, room] = yieldParams;
+        if (hmbirdDisplayed.yield !== live.hmbird_yield) {
+            byId("hmbird-yield-enable").value = enabled;
+            byId("hmbird-yield-fps").value = fps;
+            byId("hmbird-yield-room").value = String(Number(room) * 5);
+            hmbirdDisplayed.yield = live.hmbird_yield;
+        }
+        const saved = hmbirdYieldPattern.exec(live.hmbird_yield_saved);
+        byId("hmbird-yield-current").textContent =
+            `当前${hmbirdYieldLabel(yieldParams)}${live.hmbird_yield_writable === "1" ? "" : "（只读）"} · ${saved ? `已保存 ${hmbirdYieldLabel(saved)}` : "尚未保存"}`;
+    }
+    if (misfitAvailable) {
+        displayHmbirdValue("misfit", live.hmbird_misfit);
+        const saved = live.hmbird_misfit_saved;
+        byId("hmbird-misfit-current").textContent =
+            `当前 ${live.hmbird_misfit}${live.hmbird_misfit_writable === "1" ? "" : "（只读）"} · ${validMisfit(saved) ? `已保存 ${saved}` : "尚未保存"}`;
+    }
 }
 
 function liveDetail(text) {
@@ -357,7 +451,8 @@ function renderTuning() {
 function renderCapabilities() {
     const backing = status.backing === "none" ? "未配置后端" : (status.backing || "后端状态不可读");
     rows("cpu-caps", [
-        ["BORE", `${capability("SCHED_BORE")} · ${liveDetail(boreState())}`]
+        ["BORE", `${capability("SCHED_BORE")} · ${liveDetail(boreState())}`],
+        ["风驰 · HMBIRD", `${capability("HMBIRD_SCHED", liveState === "fresh" && binary(live.hmbird))} · ${hmbirdLabel()}`]
     ]);
     const adiosAvailable = diskRows().some(([, raw]) => tokens(raw.replace(/[\[\]]/g, "")).includes("adios"));
     rows("io-caps", [["ADIOS", `${capability("MQ_IOSCHED_ADIOS", adiosAvailable)}${adiosAvailable ? " · 可选" : ""}`]]);
@@ -405,6 +500,7 @@ function renderLive() {
     byId("bbr-detail").textContent = liveDetail(bbrRegistration());
     byId("bbr-control-state").textContent = liveDetail(`当前默认 ${live.cc ? `${live.cc}${readOnly("cc")}` : "不可读"} · ${bbrRegistration()} · ${bbrBootSetting()}`);
     byId("bbr-allowed").textContent = liveDetail(`普通进程可选算法：${live.cc_allowed || "列表不可读"}`);
+    renderHmbird();
     renderTuning();
     renderControls();
     renderLiveChip();
@@ -472,6 +568,16 @@ function ttlCanApply(value, enableMglru) {
 }
 function boreParameterReady({key, max}) { return writable(key) && validDecimal(live[key], max); }
 
+function hmbirdSwitchReady(enabled) {
+    if (enabled && live.hmbird_disable_mode !== "immediate") return false;
+    return writable("hmbird_switch") && live.hmbird === (enabled ? "1" : "0") &&
+        (enabled || (live.hmbird_heartbeat === "enabled" && live.hmbird_service_ready === "1"));
+}
+
+function hmbirdTuningReady(key, valid) {
+    return writable(`hmbird_${key}`) && live.hmbird === "1" && valid(live[`hmbird_${key}`]);
+}
+
 function runtimeReadback(key, isValid, unit = "") {
     if (liveState !== "fresh") return "";
     return isValid(live[key]) ? `当前回读 ${live[key]}${unit}` : "当前回读值不可用";
@@ -522,6 +628,20 @@ function renderControls() {
     for (const field of boreTuning) {
         setButton(`${field.id}-apply`, null, renderNumberInput(field.id, field.max, boreParameterReady(field)));
     }
+    setButton("hmbird-on", null, hmbirdSwitchReady(false));
+    byId("hmbird-off").hidden = live.hmbird_disable_mode !== "immediate";
+    setButton("hmbird-off", null, hmbirdSwitchReady(true));
+    const preemptWritable = hmbirdTuningReady("preempt", binary);
+    byId("hmbird-preempt").disabled = pending || !preemptWritable;
+    setButton("hmbird-preempt-apply", null, preemptWritable);
+    const yieldWritable = hmbirdTuningReady("yield", value => hmbirdYieldPattern.test(value));
+    for (const id of ["hmbird-yield-enable", "hmbird-yield-fps", "hmbird-yield-room"]) {
+        byId(id).disabled = pending || !yieldWritable;
+    }
+    setButton("hmbird-yield-apply", null, yieldWritable);
+    const misfitWritable = hmbirdTuningReady("misfit", validMisfit);
+    byId("hmbird-misfit").disabled = pending || !misfitWritable;
+    setButton("hmbird-misfit-apply", null, misfitWritable);
     setButton("read-log", null, Boolean(status.kernel));
     setButton("export-diagnostics", null, Boolean(status.kernel));
     setButton("refresh", null, true);
@@ -635,6 +755,33 @@ byId("mglru-btn").onclick = () => {
     if (byId("mglru-btn").disabled) return;
     const target = live.mglru === "1" ? 0 : 1;
     return act(() => mglruReady() ? `set MGLRU ${target}` : "");
+};
+byId("hmbird-on").onclick = () => act(() => hmbirdSwitchReady(false) ? "hmbird on" : "");
+byId("hmbird-off").onclick = () => act(() => hmbirdSwitchReady(true) ? "hmbird off" : "");
+byId("hmbird-preempt-apply").onclick = () => {
+    const value = byId("hmbird-preempt").value;
+    if (binary(value)) return act(() => hmbirdTuningReady("preempt", binary) ? `hmbird preempt ${value}` : "");
+};
+byId("hmbird-yield-apply").onclick = () => {
+    const enabled = byId("hmbird-yield-enable").value;
+    const fps = byId("hmbird-yield-fps").value;
+    const room = byId("hmbird-yield-room").value;
+    const micros = Number(room);
+    if (!binary(enabled) || !["30", "60", "90", "120"].includes(fps) ||
+        !/^\d{1,3}$/.test(room) || micros < 5 || micros > 100 || micros % 5 !== 0) {
+        notify("请选择算法帧率，余量填 5 至 100 µs 的 5 倍数。", true);
+        return;
+    }
+    return act(() => hmbirdTuningReady("yield", current => hmbirdYieldPattern.test(current)) ? `hmbird yield ${enabled} ${fps} ${micros / 5}` : "");
+};
+byId("hmbird-misfit-apply").onclick = () => {
+    if (byId("hmbird-misfit-apply").disabled) return;
+    const value = byId("hmbird-misfit").value;
+    if (!validMisfit(value)) {
+        notify("请输入 1 至 1024 的整数，首位须为 1 至 9。", true);
+        return;
+    }
+    return act(() => hmbirdTuningReady("misfit", validMisfit) ? `hmbird misfit ${value}` : "");
 };
 byId("read-log").onclick = () => perform(async () => {
     byId("output").textContent = await run("log") || "暂无日志";
