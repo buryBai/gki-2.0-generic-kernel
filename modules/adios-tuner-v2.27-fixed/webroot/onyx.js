@@ -95,6 +95,7 @@ function initOnyx() {
         () => onyxWritable(key) && onyxBool(onyxState?.[key === "damon" ? "damon_enabled" : key]) !== "不可读",
         () => `${onyxBool(onyxState?.[key === "damon" ? "damon_enabled" : key]) === "已开启" ? "关闭" : "开启"}${name}`);
     const mem = byId("onyx-switches");
+    makeSwitch(onyxGroup(mem, "风驰开机设置"), "autostart", "解锁后自动开启风驰");
     makeSwitch(onyxGroup(mem), "async", "异步回收");
     const qos = onyxGroup(mem, "低延迟内存");
     onyxInput(qos, "headroom", "水位余量（0–50‱）", "0");
@@ -198,7 +199,7 @@ function renderOnyx() {
             `未识别到受支持的 Onyx 公版。当前仅查看状态，快照 ${onyxReadTime}。`;
     if (onyxPainted !== s && onyxState) {
         onyxPainted = s;
-        const savedNames = {async: "异步回收", headroom: "水位余量", thp: "THP", damon: "DAMON", "damon-tune": "DAMON 参数", kcompressd: "KCOMPRESSD", nodecache: "F2FS 节点缓存"};
+        const savedNames = {autostart: "风驰解锁后自启", async: "异步回收", headroom: "水位余量", thp: "THP", damon: "DAMON", "damon-tune": "DAMON 参数", kcompressd: "KCOMPRESSD", nodecache: "F2FS 节点缓存"};
         const savedRows = Object.entries(s).filter(([key]) => key.startsWith("saved_"))
             .filter(([key]) => key !== "saved_count")
             .map(([key, value]) => [savedNames[key.slice(6)] || key.slice(6), value.split(" ").slice(1).join(" ")]);
@@ -218,8 +219,8 @@ function renderOnyx() {
                 s.build_autofdo === "PASS" && s.build_kmi === "PASS" ?
                 `AutoFDO 通过；KMI 新增回归 ${s.build_kmi_new_regressions ?? "0"}（基线已有 ${s.build_kmi_preexisting ?? "未记录"}；Actions ${s.build_actions_run}）` :
                 "当前内核没有对应的发布记录"],
-            ["挂起回退依赖", `IRQ_WORK ${onyxConfig(s, "IRQ_WORK")} · PM_SLEEP ${onyxConfig(s, "PM_SLEEP")}`],
-            ["BORE", onyxBool(s.bore)],
+            ["风驰挂起回退依赖", `IRQ_WORK ${onyxConfig(s, "IRQ_WORK")} · PM_SLEEP ${onyxConfig(s, "PM_SLEEP")}`],
+            ["BORE / 风驰", `${onyxBool(s.bore)} / ${onyxBool(s.hmbird)}`],
             ["KSM 扫描器", s.CONFIG_KSM === "n" ? "已移除；兼容符号不代表扫描器仍存在" : onyxConfig(s, "KSM")],
             ["MGLRU 默认开启", onyxConfig(s, "LRU_GEN_ENABLED")],
             ["MGLRU 当前", /^(0x[0-9a-f]+|\d+)$/i.test(s.mglru_mask || "") ?
