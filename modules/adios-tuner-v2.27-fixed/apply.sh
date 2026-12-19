@@ -301,7 +301,16 @@ apply() {
                 if [ "$1" = SCHED ]; then
                     available=$(printf '%s' "$value" | tr -d '[]')
                     case " $available " in *" $2 "*) ;; *) continue ;; esac
-                    printf '%s\t%s\n' "$node" "$value" >> "$rollback_file" || {
+                    old_scheduler=
+                    case "$value" in
+                        *'['*']'*) old_scheduler=${value#*\[}; old_scheduler=${old_scheduler%%\]*} ;;
+                        *) failed=$((failed+1)); echo "$disk 原调度器不可读。" >&2; continue ;;
+                    esac
+                    printf '%s\t%s\n' "$node" "$old_scheduler" >> "$rollback_file" || {
+                        while IFS="$(printf '\t')" read -r rollback_node rollback_value; do
+                            [ -n "$rollback_node" ] || continue
+                            printf '%s\n' "$rollback_value" > "$rollback_node" 2>/dev/null || :
+                        done < "$rollback_file"
                         rm -f "$rollback_file"
                         echo '无法记录块设备原值，本次未修改。' >&2
                         return 1
@@ -320,6 +329,10 @@ apply() {
                         failed=$((failed+1)); echo "$disk 原预读值不可读。" >&2; continue ;;
                     esac
                     printf '%s\t%s\n' "$queue/read_ahead_kb" "$old_ahead" >> "$rollback_file" || {
+                        while IFS="$(printf '\t')" read -r rollback_node rollback_value; do
+                            [ -n "$rollback_node" ] || continue
+                            printf '%s\n' "$rollback_value" > "$rollback_node" 2>/dev/null || :
+                        done < "$rollback_file"
                         rm -f "$rollback_file"
                         echo '无法记录块设备原值，本次未修改。' >&2
                         return 1
