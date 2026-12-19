@@ -58,7 +58,7 @@ p { margin: .375rem 0; }
 #kernel { margin-bottom: 0; color: var(--secondary); font-size: .8125rem; overflow-wrap: anywhere; }
 nav {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: .125rem;
   position: fixed;
   z-index: 3;
@@ -154,6 +154,7 @@ pre { max-height: 20rem; overflow: auto; white-space: pre-wrap; overflow-wrap: a
 <nav aria-label="模块页面">
   <button data-page="overview" aria-controls="overview" aria-current="page">概览</button>
   <button data-page="controls" aria-controls="controls">调校</button>
+  <button data-page="fengchi" aria-controls="fengchi">风驰</button>
   <button data-page="onyx" aria-controls="onyx">Onyx</button>
   <button data-page="features" aria-controls="features">能力</button>
   <button data-page="logs" aria-controls="logs">日志</button>
@@ -166,6 +167,7 @@ pre { max-height: 20rem; overflow: auto; white-space: pre-wrap; overflow-wrap: a
     <h2>内核状态</h2>
     <div class="status-row-group">
       <div class="metric-row"><div class="line"><span>BORE</span><span class="metric" id="bore-state">—</span></div></div>
+      <div class="metric-row"><div class="line"><span>风驰</span><span class="metric" id="hmbird-state">—</span></div></div>
       <div class="metric-row"><div class="line"><span>I/O 调度器</span><span class="metric" id="scheduler">—</span></div><p class="hint" id="adios-detail"></p></div>
       <div class="metric-row"><div class="line"><span>TCP 默认</span><span class="metric" id="tcp-state">—</span></div><p class="hint" id="bbr-detail"></p></div>
       <div class="metric-row"><div class="line"><span>KSM</span><span class="metric" id="ksm-state">—</span></div><p class="hint" id="ksm-detail"></p></div>
@@ -178,7 +180,7 @@ pre { max-height: 20rem; overflow: auto; white-space: pre-wrap; overflow-wrap: a
     <h2>BORE</h2>
     <p class="hint" id="bore-detail">等待读取状态</p>
     <button id="bore-btn" disabled>切换 BORE</button>
-    <p class="hint">BORE 作用于公平调度类。</p>
+    <p class="hint">BORE 作用于公平调度类。风驰接管的任务由 HMBIRD 调度。</p>
     <p class="hint">首次使用跟随内核默认值。应用并回读成功后保存，下次开机时恢复。</p>
     <details class="tuning">
       <summary>BORE 参数</summary>
@@ -220,6 +222,43 @@ pre { max-height: 20rem; overflow: auto; white-space: pre-wrap; overflow-wrap: a
     <p class="hint" id="ttl-current">等待读取状态</p>
     <p class="hint" id="ttl-hint">范围 0–60000 ms。0 关闭最短保留时间。较长的 TTL 在内存紧张时可能提前触发应用回收。</p>
     <p class="hint bad" id="ttl-validation" hidden></p>
+  </div>
+</section>
+<section id="fengchi" aria-label="风驰" hidden>
+  <div class="card">
+    <div class="label">风驰 · HMBIRD</div><div class="metric" id="hmbird-panel-state">读取中</div>
+    <p class="hint" id="hmbird-detail"></p>
+    <div class="actions"><button id="hmbird-on" class="primary" disabled>开启风驰</button><button id="hmbird-off" disabled hidden>关闭风驰</button></div>
+    <p class="hint" id="hmbird-switch-note">解锁后可手动开启，自动开启设置位于 Onyx 页面。</p>
+  </div>
+  <div class="card" id="hmbird-tuning" hidden>
+    <h2>风驰调校</h2>
+    <p class="hint" id="hmbird-tune-note"></p>
+    <div class="tune-group" id="hmbird-preempt-panel" hidden>
+      <div class="actions">
+        <label class="field"><span class="label">抢占策略</span><select id="hmbird-preempt" disabled><option value="0">默认策略</option><option value="1">按任务标签优先级</option></select></label>
+      </div>
+      <p class="hint" id="hmbird-preempt-current"></p>
+      <button id="hmbird-preempt-apply" class="primary" disabled>应用并保存抢占策略</button>
+    </div>
+    <div class="tune-group" id="hmbird-yield-panel" hidden>
+      <div class="actions">
+        <label class="field"><span class="label">让步优化</span><select id="hmbird-yield-enable" disabled><option value="0">关闭</option><option value="1">开启</option></select></label>
+        <label class="field"><span class="label">算法帧率</span><select id="hmbird-yield-fps" disabled><option value="30">30 FPS</option><option value="60">60 FPS</option><option value="90">90 FPS</option><option value="120">120 FPS</option></select></label>
+        <label class="field"><span class="label">余量（µs）</span><input id="hmbird-yield-room" type="number" inputmode="numeric" min="5" max="100" step="5" disabled></label>
+      </div>
+      <p class="hint" id="hmbird-yield-current"></p>
+      <p class="hint">让步优化使用调度器时钟，支持 30、60、90、120 FPS。137 Hz 屏幕可开启风驰，建议保持让步优化关闭（内核默认值）。</p>
+      <button id="hmbird-yield-apply" class="primary" disabled>应用并保存让步优化</button>
+    </div>
+    <div class="tune-group" id="hmbird-misfit-panel" hidden>
+      <div class="actions">
+        <label class="field"><span class="label">任务负载阈值</span><input id="hmbird-misfit" type="text" inputmode="numeric" aria-describedby="hmbird-misfit-hint" disabled></label>
+      </div>
+      <p class="hint" id="hmbird-misfit-hint">范围 1–1024，内核初始值 90。按内核负载值计，影响任务分配到大核的判定。</p>
+      <p class="hint" id="hmbird-misfit-current"></p>
+      <button id="hmbird-misfit-apply" class="primary" disabled>应用并保存负载阈值</button>
+    </div>
   </div>
 </section>
 <section id="onyx" aria-label="Onyx 公版功能" hidden>
@@ -275,7 +314,7 @@ pre { max-height: 20rem; overflow: auto; white-space: pre-wrap; overflow-wrap: a
     <h2>日志与死机诊断</h2>
     <pre id="output">暂无操作</pre>
     <div class="actions"><button id="read-log">读取日志</button><button id="export-diagnostics">导出诊断报告</button></div>
-    <p class="hint">死机重启后可导出报告，查看系统保留的上次内核日志和当前运行状态。</p>
+    <p class="hint">死机重启后可导出报告，查看系统保留的上次内核日志、风驰心跳和当前运行状态。</p>
   </div>
 </section>
 <template id="bore-field-template">
