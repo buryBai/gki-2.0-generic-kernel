@@ -67,13 +67,14 @@ report_body() {
     if [ -r "$PROC/uptime" ]; then
         printf 'uptime='; cat "$PROC/uptime"
     fi
-    section '本次启动的挂起与稳定性事件'
+    section '本次启动的风驰与挂起事件'
     dmesg 2>/dev/null |
-        grep -Ei 'PM: suspend |suspend deferred|soft lockup|hard LOCKUP|hung task|blocked for more than|rcu.*stall' |
+        grep -Ei 'onyx_hmbird:|hmbird_sched|PM: suspend |suspend deferred|soft lockup|hard LOCKUP|hung task|blocked for more than|rcu.*stall' |
         tail -n 160 | tail -c 32768
     previous_boot
     section '模块日志'
-    for record in "$BOOTLOG" "$ACTIONLOG"; do
+    for record in "$BOOTLOG" "$ACTIONLOG" \
+        "$MODDIR/.hmbird-service/heartbeat.prev.log" "$MODDIR/.hmbird-service/heartbeat.log"; do
         read_log "$record" tail 16384 || :
     done
     printf '\n--- 诊断结束 ---\n'
