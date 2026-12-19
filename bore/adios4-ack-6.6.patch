@@ -3,9 +3,12 @@ From: ADIOS 4.0.0-rc1 port to android15-6.6 (6.6.163)
 Date: Thu, 3 Dec 2026 00:00:00 +0000
 Subject: [PATCH] block: add ADIOS 4.0.0-rc1 proportional-share IO scheduler
 
-Port of firelzrd/adios v4.0.0-rc1 (commit 8e7feddde8a3bc5206f6592eaa16908be59bed68)
-to Android Common Kernel 6.6.163. Use ACK sysfs emit helpers, the
-6.6 queue rotational flag.
+Port of firelzrd/adios
+commit 8e7feddde8a3 ("ADIOS v4.0.0-rc1 (testing) for Linux
+6.12, 6.16 and 6.18.3 or later")
+to Android Common Kernel 6.6. Use ACK sysfs emit helpers and the
+6.6 queue rotational flag. Scale the asynchronous tag budget to the
+per-word depth required by sbitmap_get_shallow().
 
 ---
 
@@ -54,7 +57,7 @@ diff --git a/block/adios.c b/block/adios.c
 new file mode 100644
 --- /dev/null
 +++ b/block/adios.c
-@@ -0,0 +1,1686 @@
+@@ -0,0 +1,1699 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Adaptive Deadline I/O Scheduler (ADIOS), version 4
@@ -1169,8 +1172,21 @@ new file mode 100644
 +		part >>= 3;
 +	if (READ_ONCE(f->queued) >= max(part, 1U))
 +		data->shallow_depth = 1;
-+	else if (!(op_is_sync(opf) && !op_is_write(opf)))
-+		data->shallow_depth = ad->async_depth;
++	else if (!(op_is_sync(opf) && !op_is_write(opf))) {
++		struct sbitmap *sb = &data->hctx->sched_tags->bitmap_tags.sb;
++		unsigned int depth = sb->depth;
++		unsigned int word_depth = min(1U << sb->shift, depth);
++		unsigned int async_depth;
++
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 0, 0)
++		async_depth = min(READ_ONCE(ad->async_depth), depth);
++#else
++		async_depth = max(1U, depth - max(1U, depth / 4));
++#endif
++		/* sbitmap limits allocations in each bitmap word. */
++		data->shallow_depth = max_t(unsigned int, 1,
++			DIV_ROUND_UP_ULL((u64)async_depth * word_depth, depth));
++	}
 +}
 +
 +/* Everything but synchronous reads stops a quarter short of the tags. */

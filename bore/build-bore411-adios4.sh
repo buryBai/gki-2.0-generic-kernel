@@ -623,9 +623,9 @@ fi
 if [ -n "${COMMON_SOURCE_MANIFEST:-}" ]; then
     python3 "$REPO_ROOT/bore/source-manifest.py" "$KERNEL_SRC" > "$COMMON_SOURCE_MANIFEST"
     if [ "$FEATURE_HMBIRD" = 1 ]; then
-        printf '%s  %s\n' 47fb9c7780209128cd4616e135d4196956e17a383891fdb02e30ad270a0b66ae \
+        printf '%s  %s\n' 338a53b391ac0f2cd35d8e88a88fd205fd1bebadf551d44754d3f50560263a99 \
             "$COMMON_SOURCE_MANIFEST" | sha256sum -c - \
-            || die "BORE 和风驰应用前的源码与原版 AK3 不一致"
+            || die "BORE 和风驰应用前的源码与已记录的功能集成清单不一致"
     fi
 fi
 if [[ -n ${ACK_UPDATE:-} ]]; then

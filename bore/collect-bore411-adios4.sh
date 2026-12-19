@@ -140,6 +140,9 @@ fi
     sha256sum gki-sukisu-ak3-overlay.zip bore/bore-4.1.1-ack-6.6.patch patches/{0001,0002,0083,0084}*.patch
     printf 'REPO_COMMIT=%s\n' "$(git rev-parse HEAD)"
     sha256sum bore/features-adios4-ack.sh bore/build-bore411-adios4.sh bore/integrate-sukisu.sh bore/collect-bore411-adios4.sh bore/source-manifest.py
+    if [[ $FEATURES -ge 1 && ${FEATURE_LZ4KD:-1} == 1 ]]; then
+        sha256sum bore/lz4kd-module-blacklist-error.patch
+    fi
     if [[ $FEATURES == 3 ]]; then
         sha256sum bore/erofs-zstd-6.6.patch
     fi

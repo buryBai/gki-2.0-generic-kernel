@@ -52,6 +52,9 @@ if [ "${FEATURE_LZ4KD:-1}" = 1 ]; then
 
     curl -fsSL "$LZ4K_RAW/zram_patch/6.6/lz4kd.patch" -o "$TMP/lz4kd.patch" || die "下载 lz4kd.patch 失败"
     apply_patch "$TMP/lz4kd.patch" "lz4kd"
+    blacklist_fix="$(realpath -- "$(dirname "${BASH_SOURCE[0]}")/../bore/lz4kd-module-blacklist-error.patch")"
+    git -C "$KERNEL_DIR" apply --check --whitespace=error "$blacklist_fix"
+    git -C "$KERNEL_DIR" apply --whitespace=error "$blacklist_fix"
 fi
 
 # ---------------------------------------------------------------------------
