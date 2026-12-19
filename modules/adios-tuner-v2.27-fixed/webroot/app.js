@@ -58,7 +58,7 @@ async function updateLive() {
 }
 
 function receiveLive(next) {
-    if (!["bore", "ksm", "cc", "hmbird"].every(key => key in next)) {
+    if (!["bore", "cc", "hmbird"].every(key => key in next)) {
         throw new Error("未收到实时状态。");
     }
     live = next;
@@ -457,7 +457,6 @@ function renderCapabilities() {
     const adiosAvailable = diskRows().some(([, raw]) => tokens(raw.replace(/[\[\]]/g, "")).includes("adios"));
     rows("io-caps", [["ADIOS", `${capability("MQ_IOSCHED_ADIOS", adiosAvailable)}${adiosAvailable ? " · 可选" : ""}`]]);
     rows("memory-caps", [
-        ["KSM", `${capability("KSM")} · ${liveDetail(ksmState())}`],
         ["MGLRU", `${capability("LRU_GEN")} · ${liveDetail(mglruState())}`],
         ["ZRAM 写回", `${capability("ZRAM_WRITEBACK", status.writeback)} · ${backing}`],
         ["ZRAM 多级压缩", `${capability("ZRAM_MULTI_COMP", status.multicomp)}${status.recomp ? ` · ${status.recomp}` : ""}`],
@@ -486,17 +485,9 @@ function metric(id, value) {
 }
 
 function renderLive() {
-    const counters = ksmCounters();
     metric("bore-state", liveMetric(boreState()));
-    metric("ksm-state", liveMetric(ksmState()));
     metric("tcp-state", liveMetric(live.cc || "接口不可读"));
     byId("bore-detail").textContent = liveDetail(`当前${boreState()}${binary(live.bore) ? readOnly("bore") : ""} · ${savedToggle(live.bore_target)}`);
-    byId("ksm-detail").textContent = counters ? liveDetail(counters) : "";
-    const savedKsm = binary(live.ksm_target) && live.ksm_health !== "ready" ?
-        `已保留开机设置：${live.ksm_target === "1" ? "开启" : "关闭"}` : savedToggle(live.ksm_target);
-    byId("ksm-control-state").textContent = liveDetail(`${ksmState()}${ksmReadable() ? readOnly("ksm") : ""} · ${savedKsm}`);
-    const ksmDetail = [counters, ksmScanSettings()].filter(Boolean).join(" · ");
-    byId("ksm-control-detail").textContent = ksmDetail ? liveDetail(ksmDetail) : "";
     byId("bbr-detail").textContent = liveDetail(bbrRegistration());
     byId("bbr-control-state").textContent = liveDetail(`当前默认 ${live.cc ? `${live.cc}${readOnly("cc")}` : "不可读"} · ${bbrRegistration()} · ${bbrBootSetting()}`);
     byId("bbr-allowed").textContent = liveDetail(`普通进程可选算法：${live.cc_allowed || "列表不可读"}`);
@@ -610,12 +601,6 @@ function renderControls() {
         button.classList.toggle("selected", disks.some(([, raw]) => active(raw) === name));
     }
     setButton("bore-btn", binary(live.bore) ? live.bore === "1" ? "关闭 BORE" : "开启 BORE" : "切换 BORE", boreReady());
-    let ksmAction = "KSM 不可用";
-    if (ksmReadable()) {
-        if (live.ksm !== "1") ksmAction = "开启 KSM 扫描";
-        else ksmAction = live.ksm_pages_to_scan === "0" ? "恢复 KSM 扫描" : "停止 KSM 扫描";
-    }
-    setButton("ksm-btn", ksmAction, ksmReady());
     setButton("bbr-btn", live.cc === "bbr3" ? "切回 cubic" : "启用 BBR3", bbrReady());
     setButton("opt", null, disks.some(([, raw]) => active(raw) === "adios"));
     byId("qdisc").disabled = pending || !qdiscReady();
@@ -721,10 +706,6 @@ for (const tab of tabs) {
 byId("bore-btn").onclick = () => {
     const target = live.bore === "1" ? 0 : 1;
     return act(() => boreReady() ? `bore ${target}` : "");
-};
-byId("ksm-btn").onclick = () => {
-    const target = live.ksm === "1" && live.ksm_pages_to_scan !== "0" ? 0 : 1;
-    return act(() => ksmReady() ? `set KSM ${target}` : "");
 };
 byId("bbr-btn").onclick = () => {
     const target = bbrTarget();
