@@ -1,11 +1,11 @@
-# GKI 6.6.163
+# GKI 6.6.165
 
-基于 AOSP ACK `android15-6.6-lts`（**Linux 6.6.163**，KMI 8，4K 页，单片内核）自编译的
+基于 AOSP ACK `android15-6.6-lts`（**Linux 6.6.165**，KMI 8，4K 页，单片内核）自编译的
 GKI 2.0 内核，以 AnyKernel3 **只替换 `boot`** 的方式提供，不动机型自带 ramdisk / dtb / vendor_boot。
 
 - 原始内核仓库：[fulu9178/gki-2.0-generic-kernel](https://github.com/fulu9178/gki-2.0-generic-kernel)
 - 本仓库：换新基线、补丁集精简到 4 个、加入 root / 隐藏 / 内存 / IO / 网络 / 文件系统增强，并重做 AK3 打包
-- 当前版本：**BORE 4.1.1 + ADIOS 4**
+- 当前版本为 **BORE 4.1.1 + ADIOS 4 + Onyx HMBIRD public #8**
 - Onyx 实验构建的开启、调校和构建方法见 [风驰 HMBIRD](#风驰-hmbird)
 
 ---
@@ -14,18 +14,22 @@ GKI 2.0 内核，以 AnyKernel3 **只替换 `boot`** 的方式提供，不动机
 
 | 项 | 内容 |
 |---|---|
-| `uname -r` | `6.6.163-android15-8-bore411-adios4-4k` |
-| 基线提交 | `75935bb82f02aecb14e6ff43ac03116b7a6a4242`（ACK `android15-6.6-lts` = 6.6.163） |
+| `uname -r` | `6.6.165-android15-8-bore411-adios4-4k` |
+| 初始 ACK | `75935bb82f02aecb14e6ff43ac03116b7a6a4242`，6.6.163，用于重放功能补丁 |
+| 目标 ACK | `212c9ae8e217ddecb897bcd3d994c564b3103e97`，完整合入 6.6.165 差异 |
 | BORE | **4.1.1**（`bore/bore-4.1.1-ack-6.6.patch`，862 行），开机默认开启 |
-| IO 调度 | **ADIOS 4 默认**（`MQ_IOSCHED_ADIOS` + `DEFAULT_ADIOS`），BFQ / Kyber / mq-deadline 保留 |
-| 构建 | GitHub Actions：`GKI 6.6.163 BORE 4.1.1 + ADIOS4 test` |
-| 产物 | Actions artifact：`gki-6.6.163-bore411-adios4` |
+| IO 调度 | ADIOS 4 内置，可运行时选择，BFQ / Kyber / mq-deadline 可选 |
+| 构建 | GitHub Actions 的 `Onyx GKI 6.6.165 public 8`，分支 `onyx-6.6.165` |
+| 产物 | `gki-6.6.165-bore411-adios4-hmbird-public`，包含 AK3、Image、配置与检查证据 |
 
 ### 这次动了什么
 
 - BORE 从原来的精简补丁（自维护 179 行，3.2.9 系）换成 **4.1.1**
 - ADIOS 换到 **ADIOS 4**
-- 基线不变，仍为 6.6.163
+- 合入固定 ACK 6.6.165 更新与 Onyx KMI 兼容补丁
+- HMBIRD 包含 WALT 运行队列迁移修复、心跳退出与挂起交接
+- MGLRU 默认启用，THP 默认 `madvise`，KSM 扫描器移除
+- 黑名单模块返回错误，WALT 帧率校验有效窗口，ADIOS 按位图字限制异步标签
 
 仓库里另留有早期构建线（`bootstrap-sufs-bore329-ak3.yml`、`bootstrap-sufs-bore530-ak3.yml（329 530已删工作流）`、
 `bootstrap-susfs-bore-eevdf-ak3.yml` 及 bore 目录下的旧补丁与脚本），**均非当前版本**。
@@ -88,7 +92,7 @@ boot.img 解出），不要指望备份。
 
 ```
 adb shell uname -r
-# 6.6.163-android15-8-bore411-adios4-4k
+# 6.6.165-android15-8-bore411-adios4-4k
 
 adb shell "su -c 'ls /proc/sys/kernel | grep sched_burst'"
 # 7 行 → 确认是 BORE 4.1.1（旧版只有一个 sched_bore）
@@ -97,7 +101,7 @@ adb shell "su -c 'cat /proc/sys/kernel/sched_bore'"
 # 1（proc_dobool 按 %lu 打印，显示 0/1）
 
 adb shell "su -c 'cat /sys/block/sda/queue/scheduler'"
-# 应含 [adios]
+# 可列出 adios，方括号表示当前选择
 
 adb shell "su -c 'cat /sys/block/zram0/comp_algorithm'"
 # 应含 [lz4kd]
@@ -142,19 +146,19 @@ su -c 'echo 1 > /proc/sys/kernel/sched_bore'
 |---|---|
 | **Root** | SukiSU-Nova `builtin-new`（`5a3ec41`），`CONFIG_KSU=y` 内置，非 LKM |
 | **隐藏** | SUSFS（`27dd26e1`）+ inline hook：`SUS_PATH` / `SUS_MOUNT` / `SUS_KSTAT` / `SPOOF_UNAME` / `OPEN_REDIRECT` / `SUS_MAP` / `HIDE_KSU_SUSFS_SYMBOLS` / `SPOOF_CMDLINE` / `PRIORITY_UID_FILTER` |
-| **CPU 调度** | BORE 4.1.1，开机默认开启；EEVDF 基线 |
-| **IO 调度** | ADIOS 4 默认，保留 BFQ / Kyber / mq-deadline |
+| **CPU 调度** | BORE 4.1.1 开机默认开启，HMBIRD 默认关闭，可由模块开启 |
+| **IO 调度** | ADIOS 4 内置，可运行时选择，保留 BFQ / Kyber / mq-deadline |
 | **ZRAM** | lz4k / lz4kd（默认 `lz4kd`）、写回（`ZRAM_WRITEBACK`）、多级压缩（`ZRAM_MULTI_COMP`） |
 | **网络** | BBR3 + 8 种额外拥塞控制（BIC CDG DCTCP HTCP VEGAS WESTWOOD YEAH ILLINOIS）；队列 CAKE / FQ / FQ_CODEL |
-| **内存** | KSM（默认关）、MGLRU、PSI/lmkd、iocost |
+| **内存** | MGLRU 默认启用、PSI/lmkd、iocost、DAMON 冷页回收与 Onyx 公开策略，KSM 扫描器移除 |
 | **文件系统** | F2FS：LZ4HC / ZSTD；EROFS：ZSTD 压缩（含 6.6 源码回补） |
-| **其他** | 4K 页、单片内核、ThinLTO、`IKCONFIG_PROC=y`（读 `/proc/config.gz`）、THP 保持 ACK 基线 |
+| **其他** | 4K 页、单片内核、ThinLTO、ACK AutoFDO、`IKCONFIG_PROC=y`、THP 默认 `madvise` |
 
 ---
 
 ## 已知问题 / 限制
 
-1. **ADIOS 4 是默认调度器**，大文件写入场景觉得慢就切回 `mq-deadline`
+1. ADIOS 4 可通过 `/sys/block/<dev>/queue/scheduler` 选择，当前调度器以节点中方括号内容为准
 2. **SUSFS 需要 `ksu_susfs` 下发隐藏规则才有效果**，不下规则等于没开
 3. **不要与 Magisk 混用**（SukiSU-Nova 已内置 root）
 4. **跨机型外设不保证全部正常**（能开机 ≠ 全正常）
@@ -185,21 +189,23 @@ fastboot flash boot_b boot_backup.img
 ## 构建（GitHub Actions）
 
 1. 仓库根目录需要 `gki-sukisu-ak3-overlay.zip`（工作流校验 SHA-256：`ee91800d…cab7abc9`）。
-2. Actions → **GKI 6.6.163 BORE 4.1.1 + ADIOS4 test** → **Run workflow** → 分支 `main`。
-3. 构建约 20–30 分钟；产物在运行页底部 **Artifacts** 下载。
+2. Actions → **Onyx GKI 6.6.165 public 8** → **Run workflow** → 分支 `onyx-6.6.165`。
+3. 成功后在运行页 **Artifacts** 下载 `gki-6.6.165-bore411-adios4-hmbird-public`，刷机文件为其中的 `AK3_GKI_*.zip`。
 
 关键变量：
 
 | 变量 | 值 | 说明 |
 |---|---|---|
-| `ACK_COMMIT` | `75935bb8…` | 固定 ACK 6.6.163 提交 |
+| `ACK_COMMIT` | `75935bb82f02aecb14e6ff43ac03116b7a6a4242` | 功能补丁初始基线 |
+| `ACK_UPDATE` | `212c9ae8e217ddecb897bcd3d994c564b3103e97` | 目标 ACK 6.6.165 |
 | `BORE_PATCH` | `bore/bore-4.1.1-ack-6.6.patch` | BORE 4.1.1 补丁 |
 | `FEATURE_ADIOS4` | `1` | ADIOS 4 |
 | `FEATURE_BORE` / `BORE_DEFAULT` | `1` | 编译并默认开启 |
 | `LOCALVERSION` | `-android15-8-bore411-adios4-4k` | 版本串 |
 | `FEATURES` | `3` | ZRAM 写回/多级压缩、CAKE/FQ/FQ_CODEL、8 种 CC、F2FS LZ4HC/ZSTD、EROFS ZSTD |
-| `SKIP_THP` | `1` | 不动 THP 配置 |
-| `USE_AFDO` | `0` | 关闭 AutoFDO |
+| `FEATURE_HMBIRD` / `FEATURE_ONYX_PUBLIC` | `1` | HMBIRD 与 Onyx 公开策略 |
+| `SKIP_THP` | `1` | 通用增强阶段跳过 THP，公开配置阶段设置为 `madvise` |
+| `USE_AFDO` | `1` | 使用 ACK 自带 profile，并检查编译与 ThinLTO 链接参数 |
 | `JOBS` | `4` | runner 内存有限 |
 
 ---
@@ -210,7 +216,8 @@ fastboot flash boot_b boot_backup.img
 
 风驰使用 HMBIRD CPU 调度器。使用前请确认 Onyx（Redmi Turbo 4 Pro）当前运行的内核启用了
 `CONFIG_HMBIRD_SCHED=y`，且 Kernel Tuner 有 root 权限访问 `/proc/hmbird_sched/`。
-内核侧实现见 [HMBIRD 补丁](onyx-fengchi-check/onyx-hmbird-wip.patch)。
+内核侧实现由 heartbeat、stability、disable-diag、walt-drain、recovery 补丁叠加。
+当前补丁顺序见构建脚本。用户已反馈最新版本日常使用不再死机。[构建脚本](bore/build-bore411-adios4.sh)
 
 1. 在 SukiSU-Nova 中打开 **Kernel Tuner → 风驰**，点右上角 **刷新**。
 2. 点 **开启风驰**，刷新后确认状态为 **已开启**，并查看「开机服务正在喂心跳」和最近一次心跳时间。需要停用时点 **关闭风驰**。
@@ -233,40 +240,19 @@ adb shell "su -c 'cat /proc/hmbird_sched/yield_opt'"
 
 ### GitHub Actions 构建与 KMI 检查
 
-在 **Actions** 页选择工作流，再点 **Run workflow**。
+当前完整构建使用 **Onyx GKI 6.6.165 public 8**，在 **Run workflow** 选择包含本次修复的分支。工作流完成固定源码集成、ARM64 Image 编译和 AK3 打包。[工作流](.github/workflows/onyx-6.6.165.yml)
 
-- **Onyx HMBIRD compile probe** 默认只编译关键目标文件。勾选 `full_kmi` 后会构建基线和补丁内核，将其导出符号 CRC 与 vendor ramdisk 模块清单比对，并归档调度器结构体布局报告。[工作流](.github/workflows/onyx-hmbird-probe.yml)
-- **Onyx HMBIRD 6.6.163 build** 会执行完整构建，并按 X-MiPort OS4.0.36 的模块清单进行严格检查。补丁引入或改变的 CRC 不匹配、已有的 CRC 不匹配，以及找不到提供者的版本化符号都会使检查失败。[工作流](.github/workflows/onyx-hmbird-6.6.163.yml)
+产物 `gki-6.6.165-bore411-adios4-hmbird-public` 包含刷机用 `AK3_GKI_*.zip`、裸 `Image`、内核配置、`onyx-autofdo.txt`、`onyx-kmi.txt` 和 `SHA256SUMS`。AutoFDO 检查要求编译命令和 ThinLTO 链接命令带有 ACK profile 参数。
 
-在 **Artifacts** 中下载 `onyx-hmbird-compile-probe` 查看日志、配置和已生成的报告。
-完整流程成功后，`onyx-hmbird-test-image` 提供裸 ARM64 `Image` 和 `Image.sha256`。
-上机前需将 `Image` 封装进与目标机型及 ROM 匹配的启动镜像。
+KMI 检查以原 BORE／ADIOS4 的导出表为对照，检查新增或变化的 vendor CRC 不匹配、缺失符号提供者和新增导出冲突。报告也会列出既存不匹配。已有 CI 证据记录 `regressions_or_changed_mismatches=0` 与 `preexisting_mismatches=8873`。设备兼容性还需结合目标 ROM 的模块清单和运行结果判断。
+
+早期 6.6.163 编译探针仍保留在 `onyx-fengchi-check/`，其独立工作流和裸 Image 用于对应旧基线的验证。
 
 ### 本地构建
 
-在 Linux 上安装工作流所列依赖（包括 Clang 18、LLD、LLVM 和 `dwarves`）。将
-`unmoved21/android_kernel_xiaomi_onyx` 检出到与本仓库同级的 `../ack-src`，固定到提交
-`75935bb82f02aecb14e6ff43ac03116b7a6a4242`。脚本会在源码目录应用补丁，每次运行需准备干净的检出和独立的输出目录。
+在 Linux 安装当前工作流列出的依赖，使用 Clang 18、LLD、LLVM、Python 3 和 `dwarves`。从本仓库根目录依次执行工作流中的 **Prepare repository build inputs**、**Build and package** 和 **Validate and record build** 命令，并导出工作流 `env` 的固定变量。
 
-从本仓库根目录运行完整构建。将 `FULL_KMI` 改为 `0` 可只编译关键目标文件。
-
-```bash
-FULL_KMI=1 bash onyx-fengchi-check/build-probe.sh ../ack-src ../hmbird-out
-```
-
-完整构建会生成 `kmi-report.txt` 和裸 `Image`。构建完成后可运行下列命令，
-比对调度器结构体布局并执行 X-MiPort 模块清单的严格检查。
-
-```bash
-hmbird_out=../hmbird-out
-
-bash onyx-fengchi-check/compare_sched_layout.sh \
-  "$hmbird_out/kmi-baseline/vmlinux" "$hmbird_out/vmlinux" "$hmbird_out/layout"
-
-python3 onyx-fengchi-check/compare_vendor_kmi.py --include-modular --strict \
-  onyx-fengchi-check/onyx-miport-vendor-kmi.json \
-  "$hmbird_out/kmi-baseline/Module.symvers" "$hmbird_out/Module.symvers"
-```
+准备阶段会解压 overlay、应用 6.6.165 HMBIRD 上下文补丁，并将 `bore/` 下的当前脚本安装到 `scripts/`。随后由 `scripts/build-sukisu-ak3.sh` 拉取固定 ACK、集成功能与 6.6.165 更新，再执行构建。最后运行 `bash bore/collect-bore411-adios4.sh` 校验配置、KMI、AutoFDO 和 AK3，输出位于 `evidence/`。[完整构建步骤](.github/workflows/onyx-6.6.165.yml)
 
 ---
 

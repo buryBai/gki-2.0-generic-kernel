@@ -1,7 +1,10 @@
 # BORE 4.1.1 构建说明
 
-本仓库当前使用的 BORE 补丁：`bore/bore-4.1.1-ack-6.6.patch`（862 行，基于 ACK 6.6.163 手工适配）。
-构建入口：`bore/build-bore411-adios4.sh`，工作流 `.github/workflows/bootstrap-bore411-adios4-ak3.yml`。
+当前构建使用 Linux 6.6.165、ARM64、Android 15 KMI 8 与 4K 页。BORE 补丁为 `bore/bore-4.1.1-ack-6.6.patch`，初始适配 ACK 6.6.163，并在固定的 ACK 6.6.165 差异合入后应用。
+
+构建入口为 `bore/build-bore411-adios4.sh`。在 Actions 选择 **Onyx GKI 6.6.165 public 8**，使用分支 `onyx-6.6.165`。成功后下载 `gki-6.6.165-bore411-adios4-hmbird-public`，其中 `AK3_GKI_*.zip` 用于刷机。[工作流](.github/workflows/onyx-6.6.165.yml)
+
+初始 ACK 为 `75935bb82f02aecb14e6ff43ac03116b7a6a4242`，目标 ACK 为 `212c9ae8e217ddecb897bcd3d994c564b3103e97`。当前配置包含 ACK AutoFDO、默认启用的 MGLRU、THP `madvise` 和移除 KSM 扫描器。
 
 ## 与旧版精简补丁的区别
 
@@ -66,7 +69,7 @@ ANDROID_KABI_USE(4, u32 slice_load);
 
    ```
    uname -r
-   # 期望：6.6.163-android15-8-bore411-adios4-4k
+   # 期望：6.6.165-android15-8-bore411-adios4-4k
    ```
 
 2. 确认是 4.1.1（唯一判据，旧版只有一个 `sched_bore`）：
