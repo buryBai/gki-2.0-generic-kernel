@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kernel Tuner</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --background: #f2f2f7;
+  --surface: #fff;
+  --control: #e9e9ef;
+  --text: #1c1c1e;
+  --secondary: #58585f;
+  --separator: #d1d1d6;
+  --accent: #005fc7;
+  --accent-fill: #e3efff;
+  --good: #146c43;
+  --bad: #a92528;
+  --radius: .875rem;
+  --hit-size: max(44px, 2.75rem);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #000;
+    --surface: #1c1c1e;
+    --control: #303034;
+    --text: #f5f5f7;
+    --secondary: #b1b1b7;
+    --separator: #3a3a3c;
+    --accent: #79b6ff;
+    --accent-fill: #163458;
+    --good: #68d7a2;
+    --bad: #ff9b96;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  color: var(--text);
+  background: var(--background);
+  font: 1.0625rem/1.45 -apple-system, BlinkMacSystemFont, Roboto, system-ui, sans-serif;
+}
+.app {
+  max-width: 62rem;
+  margin-inline: auto;
+  padding: calc(1rem + env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+    calc(5.5rem + env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+}
+header, .line, .actions { display: flex; align-items: center; gap: .75rem; }
+header { justify-content: space-between; flex-wrap: wrap; margin-block: .5rem 1rem; }
+header > div { flex: 1 1 12rem; min-width: 0; }
+main { min-width: 0; }
+h1 { margin: 0; font-size: 2.125rem; line-height: 1.16; letter-spacing: -.025em; }
+h2 { margin: 0 0 .625rem; font-size: 1.1875rem; line-height: 1.3; }
+p { margin: .375rem 0; }
+#kernel { margin-bottom: 0; color: var(--secondary); font-size: .8125rem; overflow-wrap: anywhere; }
+nav {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: .125rem;
+  position: fixed;
+  z-index: 3;
+  inset: auto 0 0;
+  border-top: 1px solid var(--separator);
+  background: var(--surface);
+  padding: .375rem max(.5rem, env(safe-area-inset-right)) calc(.375rem + env(safe-area-inset-bottom)) max(.5rem, env(safe-area-inset-left));
+}
+nav button { padding-inline: .25rem; color: var(--secondary); background: transparent; font-size: .875rem; }
+nav button[aria-current="page"], button.selected, button.primary { color: var(--accent); background: var(--accent-fill); }
+button, input, select, summary { min-block-size: var(--hit-size); min-inline-size: var(--hit-size); }
+button, input, select {
+  max-inline-size: 100%;
+  border: 1px solid transparent;
+  border-radius: .625rem;
+  padding: .5rem .75rem;
+  color: var(--text);
+  background: var(--control);
+  font: inherit;
+}
+button { font-weight: 600; cursor: pointer; }
+button:active:not(:disabled) { transform: translateY(1px); }
+button:disabled, input:disabled, select:disabled { color: var(--secondary); background: var(--control); cursor: default; }
+input::placeholder { color: var(--secondary); opacity: 1; }
+input[aria-invalid="true"] { border-color: var(--bad); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.card { padding: 1rem; margin-block-end: 1rem; border-radius: var(--radius); background: var(--surface); }
+.hint, .label { color: var(--secondary); font-size: .875rem; overflow-wrap: anywhere; }
+.metric { font-size: 1.0625rem; font-weight: 600; overflow-wrap: anywhere; }
+.metric-row, .line { min-height: 2.75rem; padding-block: .625rem; border-bottom: 1px solid var(--separator); }
+.metric-row:last-child, .line:last-child { border: 0; padding-bottom: 0; }
+.metric-row .line { min-height: auto; padding: 0; border: 0; }
+.line { justify-content: space-between; }
+.line > :last-child { min-width: 0; text-align: end; overflow-wrap: anywhere; }
+.line > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.actions { flex-wrap: wrap; margin-block: .5rem; }
+.field { display: grid; align-self: stretch; gap: .25rem; min-width: 0; }
+.field input, #ttl { width: 9rem; }
+.field-title { font-weight: 600; }
+.tuning { border-top: 1px solid var(--separator); margin-top: .875rem; }
+summary { padding-block: .625rem; color: var(--accent); font-weight: 600; cursor: pointer; }
+.tune-group { padding-block: .75rem; }
+.tune-group + .tune-group { border-top: 1px solid var(--separator); }
+.onyx-data .line { gap: .5rem; }
+.onyx-data .line > :first-child { flex: 0 1 45%; }
+#onyx-saved { margin-top: 1rem; padding: .5rem .75rem; background: var(--control); border-radius: .75rem; }
+#onyx .actions .field { flex: 1 1 10rem; }
+#onyx .field input, #onyx .field select { width: 100%; }
+#onyx .actions button { flex: 1 1 auto; }
+.onyx-confirm { display: flex; gap: .5rem; align-items: center; color: var(--secondary); }
+.onyx-confirm input { min-block-size: 1.3rem; min-inline-size: 1.3rem; }
+.bad { color: var(--bad); }
+#notice:not(:empty) {
+  position: sticky;
+  z-index: 2;
+  top: max(.5rem, env(safe-area-inset-top));
+  max-height: 25vh;
+  overflow: auto;
+  margin-block-end: .75rem;
+  padding: .625rem .75rem;
+  background: var(--surface);
+  border: 1px solid var(--separator);
+  border-radius: .625rem;
+  white-space: pre-wrap;
+}
+pre { max-height: 20rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: .875rem/1.45 ui-monospace, monospace; }
+.live-chip { display: flex; align-items: center; gap: .5rem; margin: .25rem .25rem .75rem; color: var(--secondary); font-size: .8125rem; }
+.live-chip::before { content: ""; inline-size: .4375rem; block-size: .4375rem; border-radius: 50%; background: currentColor; }
+.live-chip[data-live="true"] { color: var(--good); }
+.live-chip[data-state="stale"] { color: var(--bad); }
+@media (min-width: 52rem) {
+  .app { display: grid; grid-template-columns: 12rem minmax(0, 1fr); column-gap: 1.5rem; padding-bottom: 2rem; }
+  header { grid-column: 1 / -1; }
+  nav {
+    grid-template-columns: 1fr;
+    position: sticky;
+    inset: max(.75rem, env(safe-area-inset-top)) auto auto;
+    align-self: start;
+    padding: .5rem;
+    border: 0;
+    border-radius: var(--radius);
+  }
+  nav button { padding-inline: .75rem; text-align: start; font-size: 1rem; }
+  .status-row-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 1.5rem; }
+}
+@media (prefers-reduced-motion: reduce) { button:active:not(:disabled) { transform: none; } }
+</style>
+<script defer src="onyx.js"></script>
+<script defer src="app.js"></script>
+</head>
+<body><div class="app">
+<header><div><h1>Kernel Tuner</h1><p id="kernel">正在连接管理器</p></div><button id="refresh" class="primary" aria-label="刷新内核状态">刷新</button></header>
+<nav aria-label="模块页面">
+  <button data-page="overview" aria-controls="overview" aria-current="page">概览</button>
+  <button data-page="controls" aria-controls="controls">调校</button>
+  <button data-page="onyx" aria-controls="onyx">Onyx</button>
+  <button data-page="features" aria-controls="features">能力</button>
+  <button data-page="logs" aria-controls="logs">日志</button>
+</nav>
+<main>
+<div id="notice" class="hint" role="status" aria-live="polite"></div>
+<div id="live-chip" class="live-chip">等待读取状态</div>
+<section id="overview" aria-label="概览">
+  <div class="card">
+    <h2>内核状态</h2>
+    <div class="status-row-group">
+      <div class="metric-row"><div class="line"><span>BORE</span><span class="metric" id="bore-state">—</span></div></div>
+      <div class="metric-row"><div class="line"><span>I/O 调度器</span><span class="metric" id="scheduler">—</span></div><p class="hint" id="adios-detail"></p></div>
+      <div class="metric-row"><div class="line"><span>TCP 默认</span><span class="metric" id="tcp-state">—</span></div><p class="hint" id="bbr-detail"></p></div>
+      <div class="metric-row"><div class="line"><span>KSM</span><span class="metric" id="ksm-state">—</span></div><p class="hint" id="ksm-detail"></p></div>
+    </div>
+  </div>
+  <div class="card"><h2>ZRAM · zram0</h2><div id="zram"></div><p class="hint" id="zram-note"></p></div>
+</section>
+<section id="controls" aria-label="调校" hidden>
+  <div class="card">
+    <h2>BORE</h2>
+    <p class="hint" id="bore-detail">等待读取状态</p>
+    <button id="bore-btn" disabled>切换 BORE</button>
+    <p class="hint">BORE 作用于公平调度类。</p>
+    <p class="hint">首次使用跟随内核默认值。应用并回读成功后保存，下次开机时恢复。</p>
+    <details class="tuning">
+      <summary>BORE 参数</summary>
+      <div id="bore-tuning"></div>
+    </details>
+  </div>
+  <div class="card"><h2>I/O 调度器</h2><div id="sched-buttons" class="actions"></div><div class="actions"><select id="ahead" aria-label="ADIOS 预读"><option value="128">128 KiB</option><option value="256" selected>256 KiB</option><option value="512">512 KiB</option></select><button id="opt" class="primary" disabled>应用 ADIOS 预读</button></div><p class="hint" id="sched-note"></p><p class="hint" id="ahead-detail"></p><p class="hint">仅调整当前使用 ADIOS 的物理设备。较大的预读适合顺序读取，也可能增加无效读取。</p></div>
+  <div class="card">
+    <h2>KSM</h2>
+    <p class="hint" id="ksm-control-state">等待读取状态</p>
+    <p class="hint" id="ksm-control-detail"></p>
+    <button id="ksm-btn" disabled>切换 KSM</button>
+    <p class="hint">KSM 只扫描应用或运行时主动登记的内存页。开启后可用「累计扫描」确认进度。</p>
+  </div>
+  <div class="card">
+    <h2>BBR3</h2>
+    <p class="hint" id="bbr-control-state">等待读取状态</p>
+    <p class="hint" id="bbr-allowed"></p>
+    <button id="bbr-btn" disabled>切换 BBR3</button>
+    <p class="hint">切回 cubic 会更新新建 TCP 连接的默认拥塞控制算法。</p>
+  </div>
+  <div class="card">
+    <h2>默认队列</h2>
+    <div class="actions">
+      <select id="qdisc" aria-label="默认队列" aria-describedby="qdisc-current" disabled><option id="qdisc-live-option" value="" selected disabled>等待读取状态</option><option value="fq">fq</option><option value="fq_codel">fq_codel</option><option value="cake">cake</option><option value="pfifo_fast">pfifo_fast</option></select>
+      <button id="qdisc-btn" disabled>设置默认队列</button>
+    </div>
+    <p class="hint" id="qdisc-current">等待读取状态</p>
+    <p class="hint">现有接口的活动队列以设备实际状态为准。回读成功后保存开机设置。</p>
+  </div>
+  <div class="card">
+    <h2>MGLRU</h2>
+    <p class="hint" id="mglru-state">等待读取状态</p>
+    <button id="mglru-btn" aria-describedby="mglru-state" disabled>切换 MGLRU</button>
+    <div class="actions">
+      <input id="ttl" type="text" inputmode="numeric" aria-label="MGLRU 最短保留时间，单位毫秒" aria-describedby="ttl-current ttl-hint ttl-validation" placeholder="TTL（ms）" disabled>
+      <button id="ttl-btn" disabled>设置 TTL</button>
+    </div>
+    <p class="hint" id="ttl-current">等待读取状态</p>
+    <p class="hint" id="ttl-hint">范围 0–60000 ms。0 关闭最短保留时间。较长的 TTL 在内存紧张时可能提前触发应用回收。</p>
+    <p class="hint bad" id="ttl-validation" hidden></p>
+  </div>
+</section>
+<section id="onyx" aria-label="Onyx 公版功能" hidden>
+  <div class="card">
+    <h2>Onyx 功能检测</h2>
+    <p id="onyx-target" class="hint">等待读取开机内核。</p>
+    <div id="onyx-core" class="onyx-data"></div>
+    <div id="onyx-saved" class="onyx-data"></div>
+    <p class="hint">长期调校在应用并回读成功后保存，开机完成后自动恢复。短时频率请求、渲染帧样本和单批重压缩即时执行。</p>
+  </div>
+  <div class="card">
+    <h2>内存与回收</h2>
+    <div id="onyx-memory" class="onyx-data"></div>
+    <div id="onyx-switches"></div>
+    <p class="hint">建议先保持 THP 为 madvise、水位余量为 0。若需让 kswapd 稍早工作，可以从 5‱ 比较；余量越高越可能增加后台回收。</p>
+    <details class="tuning"><summary>DAMON 冷页回收与水位</summary>
+      <div id="onyx-damon" class="onyx-data"></div>
+      <div id="onyx-damon-form"></div>
+      <p class="hint">先停止再改参数。水位单位为千分比，按空闲页比例计算；开启后仍可能在水位区间外暂停。轻量起点仅填表，不启用回收。</p>
+    </details>
+  </div>
+  <div class="card">
+    <h2>渲染反馈与频率桥接</h2>
+    <div id="onyx-render" class="onyx-data"></div>
+    <p class="hint">Lunar VFAS、Render Hint 和小米频率桥接的公开替代。频率桥接提交短时下限，请求不等于实际频率；单次渲染样本只维持约 16–200 ms。持续反馈请由实际渲染端上报。</p>
+    <details class="tuning"><summary>提交一次真实样本或短时频率请求</summary><div id="onyx-hints-form"></div></details>
+  </div>
+  <div class="card">
+    <h2>ZRAM · KCOMPRESSD 与 MEMCOMP/UMMS</h2>
+    <div id="onyx-zram-data" class="onyx-data"></div>
+    <div id="onyx-zram"></div>
+    <p class="hint">异步压缩开关只影响 kswapd 写入 ZRAM。重压缩只尝试选定范围中符合条件的 idle 槽；不会定时全盘扫描。</p>
+    <details class="tuning"><summary>单批重压缩</summary><div id="onyx-repack-form"></div>
+      <p class="hint">受支持的公版可按批次重压缩。先标记闲置槽，再选定要重压缩的范围。</p>
+    </details>
+  </div>
+  <div class="card">
+    <h2>文件系统与 I/O</h2>
+    <div id="onyx-io" class="onyx-data"></div>
+    <div id="onyx-io-form"></div>
+    <p class="hint">增强 I/O 随实际 Render Hint 生效，没有独立开关或命中计数。F2FS I/O 统计可按挂载点开关，关闭会清零；EROFS 为只读累计计数。</p>
+  </div>
+</section>
+<section id="features" aria-label="能力" hidden>
+  <div class="card"><h2>CPU 调度</h2><div id="cpu-caps"></div></div>
+  <div class="card"><h2>I/O 调度</h2><div id="io-caps"></div></div>
+  <div class="card"><h2>内存与文件系统</h2><div id="memory-caps"></div><p class="hint">F2FS 算法显示编译能力，分区是否使用压缩取决于 ROM 配置。</p></div>
+  <div class="card"><h2>网络队列</h2><div id="queue-caps"></div></div>
+  <div class="card"><h2>TCP 拥塞控制</h2><div id="tcp-caps"></div><p id="config-source" class="hint"></p></div>
+</section>
+<section id="logs" aria-label="日志" hidden>
+  <div class="card">
+    <h2>日志与死机诊断</h2>
+    <pre id="output">暂无操作</pre>
+    <div class="actions"><button id="read-log">读取日志</button><button id="export-diagnostics">导出诊断报告</button></div>
+    <p class="hint">死机重启后可导出报告，查看系统保留的上次内核日志和当前运行状态。</p>
+  </div>
+</section>
+<template id="bore-field-template">
+  <div class="tune-group">
+    <label class="field">
+      <span class="field-title"></span>
+      <span class="field-range hint"></span>
+      <input type="text" inputmode="numeric" disabled>
+    </label>
+    <p class="field-current hint">等待读取状态</p>
+    <p class="field-validation hint bad" hidden></p>
+    <button class="primary" disabled>应用并保存</button>
+  </div>
+</template>
+</main></div></body>
+</html>
+
