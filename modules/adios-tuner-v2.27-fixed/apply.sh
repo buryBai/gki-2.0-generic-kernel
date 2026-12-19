@@ -11,7 +11,7 @@ QDISC_NODE=/proc/sys/net/core/default_qdisc
 KSM_DIR=/sys/kernel/mm/ksm
 LRU_GEN_DIR=/sys/kernel/mm/lru_gen
 BORE_KEYS='BORE_FORK_ATAVISTIC BORE_PENALTY_OFFSET BORE_PENALTY_SCALE BORE_SCORE_ROUNDING BORE_SMOOTHNESS_LONG BORE_SMOOTHNESS_SHORT BORE_CACHE_LIFETIME'
-. "$MODDIR/lock-helper.sh"
+. "$MODDIR/hmbird.sh"
 
 read_node() {
     value=
@@ -100,9 +100,9 @@ bore_saved() {
 }
 
 lock_settings() {
-    # Use the Android-compatible flock wrapper with a directory-lock fallback.
+    # Use flock when available and an atomic directory lock otherwise.
     if ! hmbird_find_flock; then
-        hmbird_fallback_lock "$CONF.lock" || {
+        adios_fallback_lock "$CONF.lock" || {
             echo '无法取得模块设置锁，请稍后重试。' >&2
             return 1
         }
@@ -414,6 +414,7 @@ live_status() {
     emit_writable qdisc "$QDISC_NODE"
     emit qdisc_target "${qdisc:-}"
     mglru_status
+    hmbird_status
 }
 
 status() {
@@ -462,8 +463,8 @@ status() {
 capabilities() {
     if [ ! -r "$KERNEL_CONFIG" ] || ! command -v zcat >/dev/null 2>&1; then return 0; fi
     zcat "$KERNEL_CONFIG" 2>/dev/null | awk '
-        /^CONFIG_(SCHED_BORE|KSM|LRU_GEN|MQ_IOSCHED_ADIOS|ZRAM_WRITEBACK|ZRAM_MULTI_COMP|NET_SCH_FQ|NET_SCH_FQ_CODEL|NET_SCH_CAKE|F2FS_FS_LZ4HC|F2FS_FS_ZSTD|TCP_CONG_(BBR3|BIC|CDG|DCTCP|HTCP|VEGAS|WESTWOOD|YEAH|ILLINOIS))=[ym]$/ { print }
-        /^# CONFIG_(SCHED_BORE|KSM|LRU_GEN|MQ_IOSCHED_ADIOS|ZRAM_WRITEBACK|ZRAM_MULTI_COMP|NET_SCH_FQ|NET_SCH_FQ_CODEL|NET_SCH_CAKE|F2FS_FS_LZ4HC|F2FS_FS_ZSTD|TCP_CONG_(BBR3|BIC|CDG|DCTCP|HTCP|VEGAS|WESTWOOD|YEAH|ILLINOIS)) is not set$/ { print $2 "=n" }
+        /^CONFIG_(SCHED_BORE|HMBIRD_SCHED|KSM|LRU_GEN|MQ_IOSCHED_ADIOS|ZRAM_WRITEBACK|ZRAM_MULTI_COMP|NET_SCH_FQ|NET_SCH_FQ_CODEL|NET_SCH_CAKE|F2FS_FS_LZ4HC|F2FS_FS_ZSTD|TCP_CONG_(BBR3|BIC|CDG|DCTCP|HTCP|VEGAS|WESTWOOD|YEAH|ILLINOIS))=[ym]$/ { print }
+        /^# CONFIG_(SCHED_BORE|HMBIRD_SCHED|KSM|LRU_GEN|MQ_IOSCHED_ADIOS|ZRAM_WRITEBACK|ZRAM_MULTI_COMP|NET_SCH_FQ|NET_SCH_FQ_CODEL|NET_SCH_CAKE|F2FS_FS_LZ4HC|F2FS_FS_ZSTD|TCP_CONG_(BBR3|BIC|CDG|DCTCP|HTCP|VEGAS|WESTWOOD|YEAH|ILLINOIS)) is not set$/ { print $2 "=n" }
         /^CONFIG_ARM64=/ { print "config_readable=1" }'
 }
 
@@ -476,6 +477,11 @@ if [ "${1:-}" = diagnostics ] && [ "$#" -eq 1 ]; then
     exec /system/bin/sh "$MODDIR/diagnostics.sh"
 fi
 
+if [ "${1:-}" = hmbird-service ]; then
+    hmbird_service
+    exit $?
+fi
+
 case "${1:-}" in
     set) lock_settings "${2:-}" || exit 1 ;;
     bore|boot) lock_settings "$1" || exit 1 ;;
@@ -486,6 +492,7 @@ case "$1" in
     stat|status) status ;;
     caps) capabilities ;;
     live) live_status ;;
+    hmbird) shift; hmbird_action "$@" ;;
     bore|set)
         if [ "$1" = bore ]; then set -- set BORE "$2"; fi
         [ "$#" -eq 3 ] || { echo '参数不支持。' >&2; exit 2; }
@@ -543,7 +550,17 @@ case "$1" in
         for file in "$BOOTLOG" "$LOGDIR/action.log"; do
             [ ! -f "$file" ] || tail -n 60 "$file"
         done
-        ;;
+        for file in "$HMBIRD_RUNTIME/heartbeat.prev.log" "$HMBIRD_RUNTIME/heartbeat.log"; do
+            if [ -r "$file" ]; then
+                printf '\n--- 风驰心跳服务 ---\n'
+                tail -n 40 "$file"
+            fi
+        done
+        if [ -e "$HMBIRD_PROC/scx_enable" ]; then
+            printf '\n--- 风驰内核事件（本次启动） ---\n'
+            hmbird_events=$(dmesg 2>/dev/null | grep -E 'onyx_hmbird: (heartbeat rollback|switch request=|switch returned|suspend rollback|suspend deferred)|<hmbird_sched>.*type\([0-9]+\)' | tail -n 30)
+            printf '%s\n' "${hmbird_events:-暂未读取到风驰内核事件。}"
+        fi ;;
     *) echo '不支持的操作。' >&2; exit 2 ;;
 esac
 
