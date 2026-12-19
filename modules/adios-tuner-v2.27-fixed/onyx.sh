@@ -127,6 +127,30 @@ checked() {
     write_node "$1" "$2" || return 1
     [ "$(first "$1")" = "$2" ] || fail "回读不一致：${1##*/}"
 }
+set_default_node() {
+    [ -e "$1" ] && [ -w "$1" ] || return 0
+    printf '%s\n' "$2" > "$1" 2>/dev/null || :
+}
+drop_hidden_preferences() (
+    [ -f "$PREFS" ] || exit 0
+    tmp=$(mktemp "${PREFS}.XXXXXX") || exit 0
+    awk -F= '$1 !~ /^(headroom|thp|kcompressd|nodecache|f2fs-stat\.|f2fs-period\.)/' "$PREFS" > "$tmp" || {
+        rm -f "$tmp"
+        exit 0
+    }
+    mv -f "$tmp" "$PREFS" || rm -f "$tmp"
+)
+apply_defaults() {
+    # These controls are intentionally fixed in the compact WebUI profile.
+    set_default_node "$PUB/async_reclaim" 1
+    set_default_node "$PUB/headroom_bp" 0
+    set_default_node "$THP" madvise
+    set_default_node "$SYS/module/page_io/parameters/onyx_kcompressd" Y
+    set_default_node "$SYS/module/f2fs/parameters/onyx_node_cache" Y
+    for mount in "$SYS"/fs/f2fs/*/iostat_enable; do
+        set_default_node "$mount" 1
+    done
+}
 lock_runtime() {
     umask 077
     if ! hmbird_find_flock; then
@@ -308,7 +332,12 @@ command=${1:-}
 if [ "$command" = status ] && [ "$#" -eq 0 ]; then snapshot; exit 0; fi
 is_target "$(kernel_build_number)" || { fail '运行时调校需要经验证的 Onyx GKI 6.6.163 #5/#6 或 6.6.165 #7/#8。'; exit 1; }
 if [ "${ONYX_RESTORING:-0}" != 1 ]; then lock_runtime || exit 1; fi
-if [ "$command" = boot ] && [ "$#" -eq 0 ]; then restore_runtime; exit $?; fi
+if [ "$command" = boot ] && [ "$#" -eq 0 ]; then
+    drop_hidden_preferences
+    apply_defaults
+    restore_runtime
+    exit $?
+fi
 
 case "$command" in
     autostart)
