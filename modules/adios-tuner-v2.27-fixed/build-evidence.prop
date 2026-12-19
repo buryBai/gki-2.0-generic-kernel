@@ -1,0 +1,12 @@
+kernel_release=6.6.163-android15-8-bore411-adios4-4k
+kernel_build=6
+repository=buryBai/gki-2.0-generic-kernel
+commit=3633cfa46a4bfb8ea03e0a7ab0bb6b681eebb2b9
+actions_run=49971481691
+artifact_id=17080511123
+artifact_sha256=2294bc9a398bebfbb276b2d7a1f7c444ab19e21e0a998077ba5cb231fbeec4a6
+autofdo=PASS
+public_config=PASS
+image_markers=PASS
+kmi=PASS
+
