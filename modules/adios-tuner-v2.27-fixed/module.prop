@@ -1,0 +1,8 @@
+id=adios_tuner
+name=ADIOS & Kernel Tuner
+version=v2.27
+versionCode=47
+author=buryBai
+description=Onyx 6.6.165 #8 功能检测、调校保存与开机恢复，WebUI 管理及 pstore 日志保存。
+webuiIcon=icon.png
+
