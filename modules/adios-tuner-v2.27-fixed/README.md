@@ -6,8 +6,10 @@ The module keeps the complete Fengchi HMBIRD integration. It includes the Fengch
 
 The repair also keeps the Android compatible directory lock fallback for environments without `flock`, target validation before BORE restoration, block device rollback on partial failure, render hint clearing, and uninstall cleanup.
 
+The WebUI uses a compact dark control-console layout and keeps the existing command protocol and feature pages.
+
 The locally packaged ZIP is `adios-tuner-webui-v2.27-onyx-public8-fixed-fengchi.zip`.
 
 SHA256
 
-`bd935db4160f7286075fc049eaf9bb8f2130f4a8810c6443cf48c9fa7d54db3a  adios-tuner-webui-v2.27-onyx-public8-fixed-fengchi.zip`
+`90e83a37d4a4b7ffaeb7e0ab498de886962141af56264c483f41f8c6495523e5  adios-tuner-webui-v2.27-onyx-public8-fixed-fengchi.zip`
