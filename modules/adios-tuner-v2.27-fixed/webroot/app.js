@@ -24,8 +24,31 @@ let pending = false;
 let livePoll = null;
 let callbackId = 0;
 let liveTimer;
+let noticeTimer;
 const hmbirdDisplayed = {};
 const hmbirdYieldPattern = /^([01]) (30|60|90|120) ([1-9]|1[0-9]|20)$/;
+
+function themeName() {
+    const saved = document.documentElement.dataset.theme;
+    if (saved === "light" || saved === "dark") return saved;
+    return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function updateThemeButton() {
+    const button = byId("theme-toggle");
+    if (!button) return;
+    const dark = themeName() === "dark";
+    button.textContent = dark ? "☀" : "☾";
+    button.setAttribute("aria-label", dark ? "切换到白色主题" : "切换到黑色主题");
+    button.title = dark ? "切换到白色主题" : "切换到黑色主题";
+}
+
+function setTheme(next) {
+    const theme = next === "dark" ? "dark" : "light";
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem("onyx-tuner-theme", theme); } catch (_) { /* WebView storage may be unavailable. */ }
+    updateThemeButton();
+}
 
 function livePageVisible() {
     return !document.hidden && byId("logs").hidden;
@@ -128,8 +151,15 @@ function parse(text) {
 
 function notify(message, failure = false) {
     const notice = byId("notice");
+    clearTimeout(noticeTimer);
     notice.textContent = message;
     notice.className = failure ? "hint bad" : "hint";
+    notice.dataset.kind = failure ? "error" : "success";
+    noticeTimer = setTimeout(() => {
+        notice.textContent = "";
+        notice.className = "hint";
+        delete notice.dataset.kind;
+    }, failure ? 4000 : 1800);
 }
 
 async function perform(task) {
@@ -283,6 +313,44 @@ function renderHmbird() {
         else detail = "心跳服务已就绪。";
     }
     byId("hmbird-detail").textContent = detail;
+    const mainState = byId("hmbird-main-state");
+    const dot = byId("hmbird-status-dot");
+    const mainToggle = byId("hmbird-main-toggle");
+    if (mainState) mainState.textContent = hmbirdLabel();
+    if (dot) {
+        dot.dataset.status = liveState === "stale" || live.hmbird === "missing" ? "error" :
+            live.hmbird === "1" ? "on" : live.hmbird === "0" ? "off" : "unknown";
+    }
+    if (mainToggle) {
+        const enabled = live.hmbird === "1";
+        mainToggle.setAttribute("aria-pressed", String(enabled));
+        mainToggle.disabled = pending || !(enabled ? hmbirdSwitchReady(true) : hmbirdSwitchReady(false));
+        mainToggle.title = enabled ? "关闭风驰" : "开启风驰";
+        mainToggle.setAttribute("aria-label", enabled ? "关闭风驰" : "开启风驰");
+    }
+    const heartbeat = byId("heartbeat-state");
+    const heartbeatAge = byId("heartbeat-age");
+    const service = byId("service-state");
+    const permission = byId("permission-state");
+    if (heartbeat) {
+        const heartbeatText = liveState === "stale" ? "读取失败" :
+            live.hmbird_heartbeat === "disabled" ? "未启用" :
+            live.hmbird_heartbeat === "enabled" && live.hmbird_managed === "1" ? "正常" :
+            live.hmbird_heartbeat === "enabled" ? "超时" : "不可用";
+        heartbeat.textContent = heartbeatText;
+        heartbeat.className = heartbeatText === "正常" ? "good" : heartbeatText === "超时" || heartbeatText === "读取失败" ? "bad" : "";
+    }
+    if (heartbeatAge) heartbeatAge.textContent = decimal(live.hmbird_feed_age) ? `最近 ${live.hmbird_feed_age} 秒` :
+        live.hmbird_managed === "1" ? "服务已接管" : "暂无心跳记录";
+    if (service) {
+        service.textContent = live.hmbird_service_ready === "1" ? "服务正常" : liveState === "fresh" ? "服务未运行" : "读取中";
+        service.className = live.hmbird_service_ready === "1" ? "good" : "";
+    }
+    if (permission) permission.textContent = live.hmbird_switch_writable === "1" ? "可写" : "权限不足或只读";
+    const policy = byId("current-policy");
+    const yieldValue = byId("current-yield");
+    if (policy) policy.textContent = binary(live.hmbird_preempt) ? hmbirdPreemptLabel(live.hmbird_preempt) : "不可读";
+    if (yieldValue) yieldValue.textContent = hmbirdYieldPattern.test(live.hmbird_yield || "") ? hmbirdYieldLabel(hmbirdYieldPattern.exec(live.hmbird_yield)) : "默认 / 不可读";
     const bootPolicy = "解锁后可手动开启，自动开启设置位于 Onyx 页面。";
     byId("hmbird-switch-note").textContent = online && live.hmbird_disable_mode === "next-boot" ?
         `${bootPolicy} 此内核开启风驰后需重启才能关闭。` : bootPolicy;
@@ -347,39 +415,6 @@ function savedToggle(target) {
 function boreState() {
     if (!binary(live.bore)) return "开关接口不可用";
     return live.bore === "1" ? "已开启" : "已关闭";
-}
-
-function ksmState() {
-    if (live.ksm_health === "missing") return "当前内核未提供 KSM 接口";
-    switch (live.ksm) {
-        case "0": return "已停止扫描";
-        case "1": {
-            if (live.ksm_pages_to_scan === "0") return "允许扫描 · 每轮 0 页";
-            const activity = [live.ksm_pages_scanned, live.ksm_full_scans].filter(decimal);
-            if (activity.some(value => value !== "0")) return "允许扫描 · 有扫描记录";
-            return activity.length ? "允许扫描 · 暂无扫描记录" : "允许扫描 · 进度不可读";
-        }
-        case "2": return "解除合并模式";
-        default: return "运行接口不可用";
-    }
-}
-
-function ksmCounters() {
-    return [
-        ["ksm_shared", "共享物理页", " 页"],
-        ["ksm_sharing", "去重节省", " 页"],
-        ["ksm_full_scans", "完整扫描", " 次"],
-        ["ksm_pages_scanned", "累计扫描", " 页"],
-        ["ksm_zero_pages", "共享零页", " 页"]
-    ].filter(([key]) => decimal(live[key])).map(([key, label, unit]) => `${label} ${live[key]}${unit}`).join(" · ");
-}
-
-function ksmScanSettings() {
-    return [
-        ["ksm_pages_to_scan", "每轮", " 页"],
-        ["ksm_sleep_ms", "间隔", " ms"],
-        ["ksm_unshared", "已检查未合并", " 页"]
-    ].filter(([key]) => decimal(live[key])).map(([key, label, unit]) => `${label} ${live[key]}${unit}`).join(" · ");
 }
 
 function bbrRegistration() {
@@ -513,7 +548,7 @@ function renderLiveChip() {
 }
 
 function render() {
-    byId("kernel").textContent = status.kernel;
+    byId("kernel").textContent = status.kernel ? `${status.kernel} / HMBIRD` : "正在连接管理器";
     const disks = diskRows();
     const modes = new Set(disks.map(([, value]) => active(value)).filter(Boolean));
     byId("scheduler").textContent = [...modes].join(" / ") || "未读取到";
@@ -543,8 +578,6 @@ function render() {
 }
 
 function boreReady() { return writable("bore") && binary(live.bore); }
-function ksmReadable() { return ["0", "1", "2"].includes(live.ksm); }
-function ksmReady() { return writable("ksm") && ksmReadable(); }
 function bbrTarget() { return live.cc === "bbr3" ? 0 : 1; }
 function bbrReady(target = bbrTarget()) {
     const algorithm = target === 1 ? "bbr3" : "cubic";
@@ -630,6 +663,8 @@ function renderControls() {
     setButton("read-log", null, Boolean(status.kernel));
     setButton("export-diagnostics", null, Boolean(status.kernel));
     setButton("refresh", null, true);
+    byId("refresh").classList.toggle("is-loading", pending);
+    byId("refresh").setAttribute("aria-busy", String(pending));
 }
 
 function renderBoreFields() {
@@ -703,6 +738,8 @@ for (const tab of tabs) {
         scheduleLive();
     };
 }
+updateThemeButton();
+byId("theme-toggle").onclick = () => setTheme(themeName() === "dark" ? "light" : "dark");
 byId("bore-btn").onclick = () => {
     const target = live.bore === "1" ? 0 : 1;
     return act(() => boreReady() ? `bore ${target}` : "");
@@ -736,6 +773,11 @@ byId("mglru-btn").onclick = () => {
     if (byId("mglru-btn").disabled) return;
     const target = live.mglru === "1" ? 0 : 1;
     return act(() => mglruReady() ? `set MGLRU ${target}` : "");
+};
+byId("hmbird-main-toggle").onclick = () => {
+    const enabled = live.hmbird === "1";
+    return act(() => enabled ? (hmbirdSwitchReady(true) ? "hmbird off" : "") :
+        (hmbirdSwitchReady(false) ? "hmbird on" : ""));
 };
 byId("hmbird-on").onclick = () => act(() => hmbirdSwitchReady(false) ? "hmbird on" : "");
 byId("hmbird-off").onclick = () => act(() => hmbirdSwitchReady(true) ? "hmbird off" : "");
