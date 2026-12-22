@@ -1,0 +1,59 @@
+diff --git a/kernel/sched/core.c b/kernel/sched/core.c
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -10001,6 +10001,10 @@
+ 
+ 	for_each_class(class) {
+ 		next = class->pick_next_task(rq);
++#ifdef CONFIG_HMBIRD_SCHED
++		if (!next && class == &hmbird_sched_class)
++			next = hmbird_pick_migrate_task(rq);
++#endif
+ 		if (next) {
+ 			next->sched_class->put_prev_task(rq, next);
+ 			return next;
+diff --git a/include/linux/sched/hmbird.h b/include/linux/sched/hmbird.h
+--- a/include/linux/sched/hmbird.h
++++ b/include/linux/sched/hmbird.h
+@@ -363,6 +363,7 @@
+ 	int (*hmbird_get_boost_weight)(void);
+ };
+ 
++struct task_struct *hmbird_pick_migrate_task(struct rq *rq);
+ void hmbird_free(struct task_struct *p);
+ 
+ enum DSQ_SYNC_UX_FLAG {
+diff --git a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
+--- a/kernel/sched/hmbird/hmbird.c
++++ b/kernel/sched/hmbird/hmbird.c
+@@ -2758,6 +2758,30 @@
+ 	return p;
+ }
+ 
++/*
++ * WALT drains an rq through pick_migrate_task() without calling balance_hmbird().
++ * Its runnable tasks may still be on shared DSQs or claimed by a remote CPU.
++ * The rq-locked watchdog list also tracks those tasks. Use the normal pick path
++ * to dequeue one, including cancellation of an in-flight DSQ transfer.
++ */
++struct task_struct *hmbird_pick_migrate_task(struct rq *rq)
++{
++	struct hmbird_rq *hmbird_rq = get_hmbird_rq(rq);
++	struct hmbird_entity *entity;
++	struct task_struct *p;
++
++	lockdep_assert_rq_held(rq);
++
++	if (!hmbird_rq || list_empty(&hmbird_rq->watchdog_list))
++		return NULL;
++
++	entity = list_first_entry(&hmbird_rq->watchdog_list,
++				  struct hmbird_entity, watchdog_node);
++	p = entity->task;
++	set_next_task_hmbird(rq, p, true);
++	return p;
++}
++
+ void __hmbird_notify_pick_next_task(struct rq *rq, struct task_struct *task,
+ 				const struct sched_class *active)
+ {

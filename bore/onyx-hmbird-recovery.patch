@@ -1,0 +1,291 @@
+diff --git a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
+index 0fd71ef..a5b2a67 100644
+--- a/kernel/sched/hmbird/hmbird.c
++++ b/kernel/sched/hmbird/hmbird.c
+@@ -10,9 +10,11 @@
+  */
+ 
+ #include <linux/err.h>
++#include <linux/irq_work.h>
+ #include <linux/notifier.h>
+ #include <linux/panic_notifier.h>
+ #include <linux/printk.h>
++#include <linux/suspend.h>
+ 
+ #include "slim.h"
+ #include "hmbird_sched.h"
+@@ -157,7 +159,15 @@ unsigned long hmbird_watchdog_timeout;
+ unsigned long hmbird_watchdog_timestamp = INITIAL_JIFFIES;
+ 
+ static struct delayed_work hmbird_watchdog_work;
+-static struct work_struct hmbird_err_exit_work;
++static atomic_t hmbird_error_pending = ATOMIC_INIT(0);
++static bool hmbird_queue_error(void);
++static DEFINE_MUTEX(hmbird_pm_lock);
++#ifdef CONFIG_PM_SLEEP
++static bool hmbird_pm_ready;
++static bool hmbird_pm_blocked;
++static bool hmbird_suspend_pending;
++static DECLARE_WAIT_QUEUE_HEAD(hmbird_pm_wait);
++#endif
+ 
+ /* idle tracking */
+ #ifdef CONFIG_SMP
+@@ -292,16 +302,17 @@ static struct {
+  */
+ static int l_need_rescue, b_need_rescue;
+ 
+-#define HMBIRD_FATAL_INFO_FN(type, fmt, args...)				\
+-{										\
+-	char buf[MAX_FATAL_INFO] = {};					\
+-										\
+-	scnprintf(buf, MAX_FATAL_INFO, fmt, ##args);				\
+-	hmbird_err(HMBIRD_OPS_ERR, "type(%d) %s\n", type, buf);			\
+-	trace_hmbird_fatal_info((unsigned int)type, READ_ONCE(partial_enable),	\
+-		READ_ONCE(l_need_rescue), READ_ONCE(b_need_rescue), buf);	\
+-	queue_work(system_unbound_wq, &hmbird_err_exit_work);			\
+-}										\
++#define HMBIRD_FATAL_INFO_FN(type, fmt, args...)	\
++do {	\
++	if (hmbird_queue_error()) {	\
++		char buf[MAX_FATAL_INFO] = {};	\
++	\
++		scnprintf(buf, MAX_FATAL_INFO, fmt, ##args);	\
++		hmbird_deferred_err(HMBIRD_OPS_ERR, "type(%d) %s\n", type, buf);	\
++		trace_hmbird_fatal_info((unsigned int)type, READ_ONCE(partial_enable),	\
++			READ_ONCE(l_need_rescue), READ_ONCE(b_need_rescue), buf);	\
++	}	\
++} while (0)
+ 
+ static bool cpu_same_cluster_stat(struct task_struct *p, struct rq *rq1, struct rq *rq2)
+ {
+@@ -3715,19 +3726,37 @@ bool get_non_hmbird_task(void)
+ #define hmbird_disable_diag(fmt, ...) \
+ 	printk_deferred(KERN_INFO "onyx_hmbird: disable diag " fmt "\n", ##__VA_ARGS__)
+ 
+-static void hmbird_disable(bool from_heartbeat)
++enum hmbird_disable_origin {
++	HMBIRD_DISABLE_MANUAL,
++	HMBIRD_DISABLE_HEARTBEAT,
++	HMBIRD_DISABLE_ERROR,
++	HMBIRD_DISABLE_SUSPEND,
++};
++
++static void hmbird_error_irqfn(struct irq_work *work);
++static DEFINE_IRQ_WORK(hmbird_error_irq, hmbird_error_irqfn);
++
++static void hmbird_disable(enum hmbird_disable_origin origin)
+ {
++	bool from_heartbeat = origin == HMBIRD_DISABLE_HEARTBEAT;
+ 	enum hmbird_ops_enable_state old_state;
+ 	struct hmbird_task_iter sti;
+ 	struct task_struct *p;
+ 	int cpu;
+ 
+ 	hmbird_disable_diag("workfn enter origin=%s helper_pid=%d",
+-			     from_heartbeat ? "heartbeat" : "manual",
++			     from_heartbeat ? "heartbeat" :
++			     origin == HMBIRD_DISABLE_ERROR ? "error" :
++			     origin == HMBIRD_DISABLE_SUSPEND ? "suspend" : "manual",
+ 			     task_pid_nr(current));
+ 	hmbird_disable_diag("enable mutex begin");
+ 	mutex_lock(&hmbird_ops_enable_mutex);
+ 	hmbird_disable_diag("enable mutex end");
++	if (origin == HMBIRD_DISABLE_ERROR && !atomic_read(&hmbird_error_pending))
++		goto unlock;
++	if (origin == HMBIRD_DISABLE_SUSPEND &&
++	    hmbird_ops_enable_state() == HMBIRD_OPS_DISABLED)
++		goto unlock;
+ 	if (from_heartbeat) {
+ 		/* A manual disable may already have consumed this expiry. */
+ 		if (!READ_ONCE(hb_expired) ||
+@@ -3825,19 +3854,28 @@ static void hmbird_disable(bool from_heartbeat)
+ 	hmbird_disable_diag("watchdog cancel sync begin");
+ 	cancel_delayed_work_sync(&hmbird_watchdog_work);
+ 	hmbird_disable_diag("watchdog cancel sync end");
++	/*
++	 * The old scheduler and watchdog can no longer submit errors. Drain
++	 * the IRQ handoff before the next enable can accept an error again.
++	 */
++	irq_work_sync(&hmbird_error_irq);
++	atomic_set(&hmbird_error_pending, 0);
+ 
+ 	if (slim_walt_ctrl)
+ 		slim_walt_enable(false);
+ 
++	/* Release our hotplug reference before a PM waiter sees DISABLED. */
++	hmbird_disable_diag("cpuhp reenable begin");
++	reenable_cpuhp();
++	hmbird_disable_diag("cpuhp reenable end");
+ 	hmbird_switch_log(HMBIRD_DISABLED, 1, 0, "");
+ 	scheduler_switch_done(false);
+ 	WARN_ON_ONCE(hmbird_ops_set_enable_state(HMBIRD_OPS_DISABLED) !=
+ 		HMBIRD_OPS_DISABLING);
+-
++#ifdef CONFIG_PM_SLEEP
++	wake_up_all(&hmbird_pm_wait);
++#endif
+ 	mutex_unlock(&hmbird_ops_enable_mutex);
+-	hmbird_disable_diag("cpuhp reenable begin");
+-	reenable_cpuhp();
+-	hmbird_disable_diag("cpuhp reenable end");
+ 
+ 	if (from_heartbeat) {
+ 		char info[MAX_FATAL_INFO] = HEARTBEAT_EXPIRED_MSG;
+@@ -3856,12 +3894,12 @@ unlock:
+ 
+ static void hmbird_ops_disable_workfn(struct kthread_work *work)
+ {
+-	hmbird_disable(false);
++	hmbird_disable(HMBIRD_DISABLE_MANUAL);
+ }
+ 
+ static void hmbird_heartbeat_disable_workfn(struct kthread_work *work)
+ {
+-	hmbird_disable(true);
++	hmbird_disable(HMBIRD_DISABLE_HEARTBEAT);
+ }
+ 
+ static DEFINE_KTHREAD_WORK(hmbird_ops_disable_work, hmbird_ops_disable_workfn);
+@@ -3900,15 +3938,113 @@ static void hmbird_ops_disable(void)
+ 	schedule_hmbird_ops_disable_work();
+ }
+ 
+-static void hmbird_err_exit_workfn(struct work_struct *work)
++static void hmbird_error_disable_workfn(struct kthread_work *work)
++{
++	hmbird_disable(HMBIRD_DISABLE_ERROR);
++}
++static DEFINE_KTHREAD_WORK(hmbird_error_disable_work, hmbird_error_disable_workfn);
++
++static void hmbird_error_irqfn(struct irq_work *work)
+ {
+-	hmbird_ctrl(false);
++	struct kthread_worker *helper = READ_ONCE(hmbird_ops_helper);
++
++	/* Outside rq locks: waking the native FIFO thread can lock an rq. */
++	if (helper)
++		kthread_queue_work(helper, &hmbird_error_disable_work);
++}
++
++static bool hmbird_queue_error(void)
++{
++	bool queued = false;
++
++	rcu_read_lock();
++	if (hmbird_enabled() && !hmbird_ops_disabling() &&
++	    atomic_cmpxchg(&hmbird_error_pending, 0, 1) == 0) {
++		irq_work_queue(&hmbird_error_irq);
++		queued = true;
++	}
++	rcu_read_unlock();
++	return queued;
+ }
+ 
+ void hmbird_ops_exit(void)
+ {
+-	queue_work(system_unbound_wq, &hmbird_err_exit_work);
++	hmbird_queue_error();
++}
++
++#ifdef CONFIG_PM_SLEEP
++static void hmbird_suspend_workfn(struct kthread_work *work)
++{
++	hmbird_disable(HMBIRD_DISABLE_SUSPEND);
++	WRITE_ONCE(hmbird_suspend_pending, false);
++}
++static DEFINE_KTHREAD_WORK(hmbird_suspend_work, hmbird_suspend_workfn);
++
++static int hmbird_pm_notify(struct notifier_block *nb, unsigned long event, void *data)
++{
++	struct kthread_worker *helper;
++
++	switch (event) {
++	case PM_SUSPEND_PREPARE:
++	case PM_HIBERNATION_PREPARE:
++	case PM_RESTORE_PREPARE:
++		/* Never wait here for an enable that may be stuck switching tasks. */
++		if (!mutex_trylock(&hmbird_pm_lock))
++			return notifier_from_errno(-EBUSY);
++		hmbird_pm_blocked = true;
++		if (hmbird_ops_enable_state() == HMBIRD_OPS_DISABLED) {
++			mutex_unlock(&hmbird_pm_lock);
++			return NOTIFY_OK;
++		}
++		helper = READ_ONCE(hmbird_ops_helper);
++		if (helper) {
++			pr_info("onyx_hmbird: suspend rollback requested\n");
++			if (!READ_ONCE(hmbird_suspend_pending)) {
++				WRITE_ONCE(hmbird_suspend_pending, true);
++				kthread_queue_work(helper, &hmbird_suspend_work);
++			}
++			if (wait_event_timeout(hmbird_pm_wait,
++				    hmbird_ops_enable_state() == HMBIRD_OPS_DISABLED,
++				    msecs_to_jiffies(1000))) {
++				mutex_unlock(&hmbird_pm_lock);
++				return NOTIFY_OK;
++			}
++		}
++		/* The failing notifier will not get its own PM_POST callback. */
++		hmbird_pm_blocked = false;
++		mutex_unlock(&hmbird_pm_lock);
++		pr_warn_ratelimited("onyx_hmbird: suspend deferred; rollback incomplete\n");
++		return notifier_from_errno(-EBUSY);
++	case PM_POST_SUSPEND:
++	case PM_POST_HIBERNATION:
++	case PM_POST_RESTORE:
++		mutex_lock(&hmbird_pm_lock);
++		hmbird_pm_blocked = false;
++		mutex_unlock(&hmbird_pm_lock);
++		return NOTIFY_OK;
++	default:
++		return NOTIFY_DONE;
++	}
++}
++
++static struct notifier_block hmbird_pm_notifier = {
++	.notifier_call = hmbird_pm_notify,
++	.priority = 1, /* Before the CPU hotplug notifier (priority 0). */
++};
++
++static int __init hmbird_pm_init(void)
++{
++	int ret = register_pm_notifier(&hmbird_pm_notifier);
++
++	if (!ret) {
++		mutex_lock(&hmbird_pm_lock);
++		hmbird_pm_ready = true;
++		mutex_unlock(&hmbird_pm_lock);
++	}
++	return ret;
+ }
++late_initcall(hmbird_pm_init);
++#endif
+ 
+ static struct kthread_worker *hmbird_create_rt_helper(const char *name)
+ {
+@@ -4172,7 +4308,15 @@ const struct file_operations sched_hmbird_fops = {
+ 
+ static int bpf_hmbird_reg(void *kdata)
+ {
+-	return hmbird_ops_enable(kdata);
++	int ret = -EBUSY;
++
++	mutex_lock(&hmbird_pm_lock);
++#ifdef CONFIG_PM_SLEEP
++	if (hmbird_pm_ready && !hmbird_pm_blocked && !READ_ONCE(hmbird_suspend_pending))
++#endif
++		ret = hmbird_ops_enable(kdata);
++	mutex_unlock(&hmbird_pm_lock);
++	return ret;
+ }
+ 
+ static int bpf_hmbird_unreg(void *kdata)
+@@ -4496,7 +4640,6 @@ void __init init_sched_hmbird_class(void)
+ 	}
+ 
+ 	INIT_DELAYED_WORK(&hmbird_watchdog_work, hmbird_watchdog_workfn);
+-	INIT_WORK(&hmbird_err_exit_work, hmbird_err_exit_workfn);
+ 	hmbird_misc_init();
+ 
+ 	panic_blk_init();

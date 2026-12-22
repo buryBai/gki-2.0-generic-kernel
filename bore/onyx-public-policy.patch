@@ -1,0 +1,863 @@
+diff --git a/drivers/block/zram/zram_drv.c b/drivers/block/zram/zram_drv.c
+index 0970beb..1e7ffa8 100644
+--- a/drivers/block/zram/zram_drv.c
++++ b/drivers/block/zram/zram_drv.c
+@@ -34,6 +34,7 @@
+ #include <linux/cpuhotplug.h>
+ #include <linux/part_stat.h>
+ 
++#include <linux/onyx_policy.h>
+ #include "zram_drv.h"
+ 
+ static DEFINE_IDR(zram_index_idr);
+@@ -2185,6 +2186,88 @@ static DEVICE_ATTR_RW(writeback_limit_enable);
+ #ifdef CONFIG_ZRAM_MULTI_COMP
+ static DEVICE_ATTR_RW(recomp_algorithm);
+ static DEVICE_ATTR_WO(recompress);
++#ifdef CONFIG_ONYX_PUBLIC_POLICY
++/* Operate on existing swap slots. No alternate swap map or private page bits. */
++bool onyx_zram_device(struct block_device *bdev)
++{
++	return bdev && bdev->bd_disk->fops == &zram_devops;
++}
++
++/* Install a secondary codec only on request and only in a vacant slot. */
++static int onyx_secondary(struct zram *zram)
++{
++	struct zcomp *comp;
++	char *name;
++
++	if (zram->num_active_comps > 1)
++		return 0;
++	if (zram->comps[1] || zram->comp_algs[1] ||
++	    !strcmp(zram->comp_algs[0], "zstd"))
++		return -EOPNOTSUPP;
++	name = kstrdup("zstd", GFP_KERNEL);
++	if (!name)
++		return -ENOMEM;
++	comp = zcomp_create(name);
++	if (IS_ERR(comp)) {
++		kfree(name);
++		return PTR_ERR(comp);
++	}
++	/* No slot can reference the new codec until recompression under its lock. */
++	comp_algorithm_set(zram, 1, name);
++	zram->comps[1] = comp;
++	zram->num_active_comps++;
++	return 0;
++}
++
++static ssize_t onyx_repack_store(struct device *dev, struct device_attribute *attr,
++				  const char *buf, size_t len)
++{
++	struct zram *zram = dev_to_zram(dev);
++	struct page *page;
++	u32 slot, count, end;
++	char extra;
++	int err;
++
++	if (sscanf(buf, "%u %u %c", &slot, &count, &extra) != 2 ||
++	    !count || count > 4096 || slot > U32_MAX - count)
++		return -EINVAL;
++	if (!down_write_trylock(&zram->init_lock))
++		return -EBUSY;
++	if (!init_done(zram) || slot >= zram->disksize >> PAGE_SHIFT) {
++		err = -EINVAL;
++		goto out;
++	}
++	err = onyx_secondary(zram);
++	if (err)
++		goto out;
++	page = alloc_page(GFP_NOIO | __GFP_NORETRY | __GFP_NOWARN);
++	if (!page) {
++		err = -ENOMEM;
++		goto out;
++	}
++	end = min_t(u64, slot + count, zram->disksize >> PAGE_SHIFT);
++	for (; slot < end; slot++) {
++		cond_resched();
++		if (!zram_slot_trylock(zram, slot))
++			continue;
++		if (zram_allocated(zram, slot) && zram_test_flag(zram, slot, ZRAM_IDLE) &&
++		    !zram_test_flag(zram, slot, ZRAM_WB) &&
++		    !zram_test_flag(zram, slot, ZRAM_UNDER_WB) &&
++		    !zram_test_flag(zram, slot, ZRAM_SAME) &&
++		    !zram_test_flag(zram, slot, ZRAM_INCOMPRESSIBLE) &&
++		    !zram_get_priority(zram, slot) && zram_get_obj_size(zram, slot) >= 1024)
++			err = zram_recompress(zram, slot, page, 0, 1, ZRAM_MAX_COMPS);
++		zram_slot_unlock(zram, slot);
++		if (err)
++			break;
++	}
++	__free_page(page);
++out:
++	up_write(&zram->init_lock);
++	return err ? err : len;
++}
++static DEVICE_ATTR_WO(onyx_repack);
++#endif
+ #endif
+ 
+ static struct attribute *zram_disk_attrs[] = {
+@@ -2212,6 +2295,9 @@ static struct attribute *zram_disk_attrs[] = {
+ #ifdef CONFIG_ZRAM_MULTI_COMP
+ 	&dev_attr_recomp_algorithm.attr,
+ 	&dev_attr_recompress.attr,
++#ifdef CONFIG_ONYX_PUBLIC_POLICY
++	&dev_attr_onyx_repack.attr,
++#endif
+ #endif
+ 	NULL,
+ };
+diff --git a/fs/f2fs/data.c b/fs/f2fs/data.c
+index 057329f..a2f9f44 100644
+--- a/fs/f2fs/data.c
++++ b/fs/f2fs/data.c
+@@ -22,6 +22,8 @@
+ #include <linux/fiemap.h>
+ #include <linux/iomap.h>
+ 
++#include <linux/ioprio.h>
++#include <linux/onyx_policy.h>
+ #include "f2fs.h"
+ #include "node.h"
+ #include "segment.h"
+@@ -549,6 +551,19 @@ void f2fs_submit_read_bio(struct f2fs_sb_info *sbi, struct bio *bio,
+ 				 enum page_type type)
+ {
+ 	WARN_ON_ONCE(!is_read_io(bio_op(bio)));
++#ifdef CONFIG_ONYX_PUBLIC_POLICY
++	if (!(bio->bi_opf & REQ_RAHEAD) && onyx_render_io()) {
++		u16 prio = bio->bi_ioprio;
++
++		if (IOPRIO_PRIO_CLASS(prio) == IOPRIO_CLASS_NONE)
++			prio = get_current_ioprio();
++		if (IOPRIO_PRIO_CLASS(prio) == IOPRIO_CLASS_NONE ||
++		    IOPRIO_PRIO_CLASS(prio) == IOPRIO_CLASS_BE) {
++			bio->bi_ioprio = IOPRIO_PRIO_VALUE(IOPRIO_CLASS_BE, 0);
++			bio->bi_opf |= REQ_PRIO;
++		}
++	}
++#endif
+ 	trace_f2fs_submit_read_bio(sbi->sb, type, bio);
+ 
+ 	iostat_update_submit_ctx(bio, type);
+diff --git a/fs/f2fs/node.c b/fs/f2fs/node.c
+index 5306682..5207e61 100644
+--- a/fs/f2fs/node.c
++++ b/fs/f2fs/node.c
+@@ -13,6 +13,9 @@
+ #include <linux/pagevec.h>
+ #include <linux/swap.h>
+ 
++#include <linux/onyx_policy.h>
++#include <linux/moduleparam.h>
++#include <linux/shrinker.h>
+ #include "f2fs.h"
+ #include "node.h"
+ #include "segment.h"
+@@ -1485,6 +1488,157 @@ void f2fs_ra_node_page(struct f2fs_sb_info *sbi, nid_t nid)
+ 	f2fs_put_page(apage, err ? 1 : 0);
+ }
+ 
++#ifdef CONFIG_ONYX_PUBLIC_POLICY
++/* One MiB globally on a 4K kernel. Cache references, not copies of metadata. */
++#define ONYX_NODE_SLOTS 256U
++static struct {
++	struct address_space *mapping;
++	struct page *page;
++	pgoff_t index;
++} hot_nodes[ONYX_NODE_SLOTS];
++static DEFINE_SPINLOCK(hot_lock);
++static unsigned int hot_count;
++static bool node_cache, cache_ready;
++
++static unsigned int node_slot(struct address_space *mapping, pgoff_t nid)
++{
++	return (hash_ptr(mapping, 8) ^ nid) & (ONYX_NODE_SLOTS - 1);
++}
++
++static struct page *hot_node_lookup(struct address_space *mapping, pgoff_t nid)
++{
++	unsigned int i = node_slot(mapping, nid);
++	struct page *page = NULL;
++
++	if (!READ_ONCE(node_cache))
++		return NULL;
++	spin_lock(&hot_lock);
++	if (hot_nodes[i].mapping == mapping && hot_nodes[i].index == nid) {
++		page = hot_nodes[i].page;
++		get_page(page);
++	}
++	spin_unlock(&hot_lock);
++	if (!page)
++		return NULL;
++	if (trylock_page(page)) {
++		/* Truncate, migration or nid reuse may have detached this page. */
++		if (page->mapping == mapping && page->index == nid && PageUptodate(page)) {
++			mark_page_accessed(page);
++			return page;
++		}
++		unlock_page(page);
++	}
++	put_page(page);
++	return NULL;
++}
++
++static void hot_node_insert(struct page *page)
++{
++	struct address_space *mapping = page->mapping;
++	unsigned int i = node_slot(mapping, page->index);
++	struct page *old;
++
++	if (!READ_ONCE(node_cache) || PageDirty(page) || PageWriteback(page))
++		return;
++	spin_lock(&hot_lock);
++	old = hot_nodes[i].page;
++	if (old == page || !READ_ONCE(node_cache)) {
++		spin_unlock(&hot_lock);
++		return;
++	}
++	get_page(page);
++	hot_nodes[i].page = page;
++	hot_nodes[i].mapping = mapping;
++	hot_nodes[i].index = page->index;
++	if (!old)
++		hot_count++;
++	spin_unlock(&hot_lock);
++	if (old)
++		put_page(old);
++}
++
++static unsigned long drop_nodes(struct address_space *mapping, unsigned long limit)
++{
++	unsigned long dropped = 0;
++	unsigned int i;
++
++	spin_lock(&hot_lock);
++	for (i = 0; i < ONYX_NODE_SLOTS && dropped < limit; i++) {
++		struct page *page = hot_nodes[i].page;
++
++		if (!page || (mapping && hot_nodes[i].mapping != mapping))
++			continue;
++		hot_nodes[i].page = NULL;
++		hot_nodes[i].mapping = NULL;
++		hot_count--;
++		spin_unlock(&hot_lock);
++		put_page(page);
++		dropped++;
++		spin_lock(&hot_lock);
++	}
++	spin_unlock(&hot_lock);
++	return dropped;
++}
++
++void onyx_drop_node_cache(struct address_space *mapping)
++{
++	drop_nodes(mapping, ONYX_NODE_SLOTS);
++}
++
++static unsigned long hot_count_objects(struct shrinker *s, struct shrink_control *sc)
++{
++	unsigned int nr;
++
++	spin_lock(&hot_lock);
++	nr = hot_count;
++	spin_unlock(&hot_lock);
++	return nr ? nr : SHRINK_EMPTY;
++}
++
++static unsigned long hot_scan_objects(struct shrinker *s, struct shrink_control *sc)
++{
++	return drop_nodes(NULL, sc->nr_to_scan);
++}
++
++static struct shrinker node_shrinker = {
++	.count_objects = hot_count_objects,
++	.scan_objects = hot_scan_objects,
++	.seeks = DEFAULT_SEEKS,
++	.batch = 16,
++};
++
++static int set_node_cache(const char *val, const struct kernel_param *kp)
++{
++	bool enable;
++	int ret = kstrtobool(val, &enable);
++
++	if (ret)
++		return ret;
++	if (enable && !READ_ONCE(cache_ready))
++		return -EAGAIN;
++	WRITE_ONCE(node_cache, enable);
++	if (!enable)
++		onyx_drop_node_cache(NULL);
++	return 0;
++}
++
++static const struct kernel_param_ops node_cache_ops = {
++	.set = set_node_cache,
++	.get = param_get_bool,
++};
++module_param_cb(onyx_node_cache, &node_cache_ops, &node_cache, 0600);
++
++static int __init onyx_node_init(void)
++{
++	int ret = register_shrinker(&node_shrinker, "onyx-f2fs-nodes");
++
++	if (!ret)
++		WRITE_ONCE(cache_ready, true);
++	return ret;
++}
++late_initcall(onyx_node_init);
++#endif
++
+ static struct page *__get_node_page(struct f2fs_sb_info *sbi, pgoff_t nid,
+ 					struct page *parent, int start)
+ {
+@@ -1496,7 +1650,11 @@ static struct page *__get_node_page(struct f2fs_sb_info *sbi, pgoff_t nid,
+ 	if (f2fs_check_nid_range(sbi, nid))
+ 		return ERR_PTR(-EINVAL);
+ repeat:
+-	page = f2fs_grab_cache_page(NODE_MAPPING(sbi), nid, false);
++#ifdef CONFIG_ONYX_PUBLIC_POLICY
++	page = hot_node_lookup(NODE_MAPPING(sbi), nid);
++	if (!page)
++#endif
++		page = f2fs_grab_cache_page(NODE_MAPPING(sbi), nid, false);
+ 	if (!page)
+ 		return ERR_PTR(-ENOMEM);
+ 
+@@ -1528,8 +1686,12 @@ repeat:
+ 		goto out_err;
+ 	}
+ page_hit:
+-	if (likely(nid == nid_of_node(page)))
++	if (likely(nid == nid_of_node(page))) {
++#ifdef CONFIG_ONYX_PUBLIC_POLICY
++		hot_node_insert(page);
++#endif
+ 		return page;
++	}
+ 
+ 	f2fs_warn(sbi, "inconsistent node block, nid:%lu, node_footer[nid:%u,ino:%u,ofs:%u,cpver:%llu,blkaddr:%u]",
+ 			  nid, nid_of_node(page), ino_of_node(page),
+diff --git a/fs/f2fs/super.c b/fs/f2fs/super.c
+index 145ce7a..e59c546 100644
+--- a/fs/f2fs/super.c
++++ b/fs/f2fs/super.c
+@@ -29,6 +29,7 @@
+ #include <linux/lz4.h>
+ #include <linux/cleancache.h>
+ 
++#include <linux/onyx_policy.h>
+ #include "f2fs.h"
+ #include "node.h"
+ #include "segment.h"
+@@ -1705,6 +1706,9 @@ static void f2fs_put_super(struct super_block *sb)
+ 
+ 	f2fs_destroy_compress_inode(sbi);
+ 
++#ifdef CONFIG_ONYX_PUBLIC_POLICY
++	onyx_drop_node_cache(NODE_MAPPING(sbi));
++#endif
+ 	iput(sbi->node_inode);
+ 	sbi->node_inode = NULL;
+ 
+@@ -5098,6 +5102,9 @@ free_root_inode:
+ free_node_inode:
+ 	f2fs_release_ino_entry(sbi, true);
+ 	truncate_inode_pages_final(NODE_MAPPING(sbi));
++#ifdef CONFIG_ONYX_PUBLIC_POLICY
++	onyx_drop_node_cache(NODE_MAPPING(sbi));
++#endif
+ 	iput(sbi->node_inode);
+ 	sbi->node_inode = NULL;
+ free_stats:
+diff --git a/include/linux/onyx_policy.h b/include/linux/onyx_policy.h
+new file mode 100644
+index 0000000..587b215
+--- /dev/null
++++ b/include/linux/onyx_policy.h
+@@ -0,0 +1,15 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef _LINUX_ONYX_POLICY_H
++#define _LINUX_ONYX_POLICY_H
++
++#include <linux/types.h>
++
++struct folio;
++struct address_space;
++void onyx_drop_node_cache(struct address_space *mapping);
++struct block_device;
++bool onyx_defer_file_folio(struct folio *folio);
++bool onyx_render_io(void);
++unsigned long onyx_lowmem_extra(unsigned long managed);
++bool onyx_zram_device(struct block_device *bdev);
++#endif
+diff --git a/mm/Kconfig b/mm/Kconfig
+index d3334f7..4ad992c 100644
+--- a/mm/Kconfig
++++ b/mm/Kconfig
+@@ -1366,4 +1366,13 @@ config LOCK_MM_AND_FIND_VMA
+ 
+ source "mm/damon/Kconfig"
+ 
++config ONYX_PUBLIC_POLICY
++	bool "Onyx public frame, memory and storage controls"
++	depends on ARM64 && SYSFS && CPU_FREQ && SWAP && ZRAM=y
++	depends on ZRAM_MULTI_COMP && F2FS_FS=y && LRU_GEN && DAMON_RECLAIM
++	help
++	  Build the optional Onyx controls for short CPU frequency hints,
++	  memory headroom, asynchronous reclaim and swap compression,
++	  F2FS hot nodes and interactive demand reads. Off at boot.
++
+ endmenu
+diff --git a/mm/Makefile b/mm/Makefile
+index 54c7536..5f4c3e4 100644
+--- a/mm/Makefile
++++ b/mm/Makefile
+@@ -87,6 +87,7 @@ obj-$(CONFIG_SPARSEMEM_VMEMMAP) += sparse-vmemmap.o
+ obj-$(CONFIG_MMU_NOTIFIER) += mmu_notifier.o
+ obj-$(CONFIG_KSM) += ksm.o
+ obj-$(CONFIG_ONYX_KSM_KABI_COMPAT) += ksm.o
++obj-$(CONFIG_ONYX_PUBLIC_POLICY) += onyx_policy.o
+ obj-$(CONFIG_PAGE_POISONING) += page_poison.o
+ obj-$(CONFIG_SLAB) += slab.o
+ obj-$(CONFIG_SLUB) += slub.o
+diff --git a/mm/onyx_policy.c b/mm/onyx_policy.c
+new file mode 100644
+index 0000000..4de9920
+--- /dev/null
++++ b/mm/onyx_policy.c
+@@ -0,0 +1,265 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Onyx public profile: userspace frame feedback and short CPU QoS leases. */
++#include <linux/cpufreq.h>
++#include <linux/kobject.h>
++#include <linux/mm.h>
++#include <linux/mm_inline.h>
++#include <linux/sched/task.h>
++#include <linux/pagemap.h>
++#include <linux/pid.h>
++#include <linux/pm_qos.h>
++#include <linux/sched.h>
++#include <linux/swap.h>
++#include <linux/workqueue.h>
++#include <linux/onyx_policy.h>
++#include "internal.h"
++
++static DEFINE_MUTEX(hint_lock);
++static struct cpufreq_policy *leased_policy;
++static struct freq_qos_request floor_req;
++static unsigned long expires;
++static unsigned int floor_khz, load_avg;
++static pid_t render_group;
++static unsigned long frame_count;
++static void expire_hint(struct work_struct *work);
++static DECLARE_DELAYED_WORK(expiry_work, expire_hint);
++
++static void release_floor(void)
++{
++	WRITE_ONCE(render_group, 0);
++	if (leased_policy) {
++		freq_qos_remove_request(&floor_req);
++		cpufreq_cpu_put(leased_policy);
++		leased_policy = NULL;
++	}
++	floor_khz = 0;
++	load_avg = 0;
++}
++
++static void expire_hint(struct work_struct *work)
++{
++	unsigned long now;
++
++	mutex_lock(&hint_lock);
++	now = jiffies;
++	if (leased_policy && time_before(now, expires))
++		mod_delayed_work(system_unbound_wq, &expiry_work, expires - now);
++	else
++		release_floor();
++	mutex_unlock(&hint_lock);
++}
++
++/* One active policy. No governor replacement or max-frequency changes. */
++static int set_floor(unsigned int cpu, unsigned int khz, unsigned int ms,
++		     pid_t group, unsigned int frame_load)
++{
++	struct cpufreq_policy *p;
++	unsigned long ttl = msecs_to_jiffies(ms);
++	int ret;
++
++	if (cpu >= nr_cpu_ids || !cpu_possible(cpu) || !ms || ms > 250)
++		return -EINVAL;
++	p = cpufreq_cpu_get(cpu);
++	if (!p)
++		return -ENODEV;
++	mutex_lock(&hint_lock);
++	if (group) {
++		unsigned int prev = (group == render_group && p == leased_policy &&
++				     time_before(jiffies, expires)) ? load_avg : 0;
++
++		/* Fast attack for missed deadlines and gradual decay for slack. */
++		frame_load = max(frame_load, (prev * 3 + frame_load) / 4);
++		khz = mult_frac(p->cpuinfo.max_freq, clamp(frame_load, 20U, 90U), 100);
++	}
++	khz = clamp(khz, p->cpuinfo.min_freq, p->cpuinfo.max_freq);
++	if (p != leased_policy) {
++		release_floor();
++		ret = freq_qos_add_request(&p->constraints, &floor_req, FREQ_QOS_MIN, khz);
++		if (ret >= 0)
++			leased_policy = p;
++		else
++			cpufreq_cpu_put(p);
++	} else {
++		ret = freq_qos_update_request(&floor_req, khz);
++		cpufreq_cpu_put(p);
++	}
++	if (ret >= 0) {
++		floor_khz = khz;
++		load_avg = frame_load;
++		WRITE_ONCE(expires, jiffies + ttl);
++		WRITE_ONCE(render_group, group);
++		if (group)
++			frame_count++;
++		mod_delayed_work(system_unbound_wq, &expiry_work, ttl);
++	}
++	mutex_unlock(&hint_lock);
++	return min(ret, 0);
++}
++
++bool onyx_render_io(void)
++{
++	pid_t group = READ_ONCE(render_group);
++
++	return group && group == current->tgid && time_before(jiffies, READ_ONCE(expires));
++}
++
++static ssize_t hint_store(struct kobject *kobj, struct kobj_attribute *attr,
++			  const char *buf, size_t count)
++{
++	unsigned int id, arg, duration;
++	char tail;
++	int ret;
++
++	if (sysfs_streq(buf, "0")) {
++		mutex_lock(&hint_lock);
++		release_floor();
++		mutex_unlock(&hint_lock);
++		return count;
++	}
++	if (sscanf(buf, "%u %u %u %c", &id, &arg, &duration, &tail) != 3 || !arg)
++		return -EINVAL;
++	if (!strcmp(attr->attr.name, "render_hint")) {
++		struct task_struct *task;
++		unsigned int cpu, busy;
++		pid_t group;
++
++		if (!id || id > INT_MAX || duration < 2000 || duration > 100000 ||
++		    arg > 1000000)
++			return -EINVAL;
++		task = find_get_task_by_vpid(id);
++		if (!task)
++			return -ESRCH;
++		cpu = task_cpu(task);
++		group = task->tgid;
++		put_task_struct(task);
++		busy = min(100U, arg * 100 / duration);
++		ret = set_floor(cpu, 0, clamp(duration * 3 / 1000, 16U, 200U),
++				group, busy);
++	} else {
++		ret = set_floor(id, arg, duration, 0, 0);
++	}
++	return ret < 0 ? ret : count;
++}
++
++static struct kobj_attribute render_attr = __ATTR(render_hint, 0200, NULL, hint_store);
++static struct kobj_attribute floor_attr = __ATTR(freq_floor, 0200, NULL, hint_store);
++
++/* The caller owns a single LRU isolation reference and has dropped the lock. */
++static LIST_HEAD(retry_list);
++static DEFINE_SPINLOCK(retry_lock);
++static atomic_t pending = ATOMIC_INIT(0);
++static atomic_long_t retried = ATOMIC_LONG_INIT(0);
++static atomic_long_t reclaimed = ATOMIC_LONG_INIT(0);
++static unsigned int async_reclaim, headroom_bp;
++static void retry_workfn(struct work_struct *work);
++static DECLARE_DELAYED_WORK(retry_work, retry_workfn);
++
++static bool eligible(struct folio *f)
++{
++	return !folio_test_large(f) && folio_is_file_lru(f) &&
++		!folio_mapped(f) && !folio_test_dirty(f) && !folio_test_writeback(f) &&
++		!folio_test_active(f) && !folio_test_referenced(f) &&
++		!folio_test_unevictable(f) && !folio_test_private(f) &&
++		!folio_test_mlocked(f) && folio_test_uptodate(f);
++}
++
++bool onyx_defer_file_folio(struct folio *f)
++{
++	if (!READ_ONCE(async_reclaim) || !eligible(f) ||
++	    !atomic_add_unless(&pending, 1, 64))
++		return false;
++	spin_lock(&retry_lock);
++	list_add_tail(&f->lru, &retry_list);
++	spin_unlock(&retry_lock);
++	queue_delayed_work(system_unbound_wq, &retry_work, 1);
++	return true;
++}
++
++static void retry_workfn(struct work_struct *work)
++{
++	struct folio *f, *next;
++	unsigned int nr = 0;
++	LIST_HEAD(batch);
++
++	spin_lock(&retry_lock);
++	list_splice_init(&retry_list, &batch);
++	spin_unlock(&retry_lock);
++	list_for_each_entry_safe(f, next, &batch, lru) {
++		nr++;
++		if (!READ_ONCE(async_reclaim) || folio_test_locked(f) || !eligible(f)) {
++			list_del(&f->lru);
++			folio_putback_lru(f);
++		} else {
++			atomic_long_inc(&retried);
++		}
++	}
++	/* Keep reference checks. This worker is not kswapd, so no requeue. */
++	atomic_long_add(reclaim_pages(&batch, false), &reclaimed);
++	atomic_sub(nr, &pending);
++}
++
++unsigned long onyx_lowmem_extra(unsigned long managed)
++{
++	return mult_frac(managed, READ_ONCE(headroom_bp), 10000);
++}
++
++static ssize_t memory_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
++{
++	return sysfs_emit(buf, "%u\n", !strcmp(attr->attr.name, "async_reclaim") ?
++			  READ_ONCE(async_reclaim) : READ_ONCE(headroom_bp));
++}
++
++static ssize_t memory_store(struct kobject *kobj, struct kobj_attribute *attr,
++			    const char *buf, size_t count)
++{
++	unsigned int value;
++	struct zone *zone;
++
++	if (kstrtouint(buf, 10, &value))
++		return -EINVAL;
++	if (!strcmp(attr->attr.name, "async_reclaim")) {
++		if (value > 1)
++			return -EINVAL;
++		WRITE_ONCE(async_reclaim, value);
++	} else {
++		if (value > 50)
++			return -EINVAL;
++		WRITE_ONCE(headroom_bp, value);
++		setup_per_zone_wmarks();
++		if (value) {
++			for_each_populated_zone(zone)
++				if (zone_idx(zone) <= ZONE_NORMAL)
++					wakeup_kswapd(zone, GFP_KERNEL, 0, ZONE_NORMAL);
++		}
++	}
++	return count;
++}
++
++static struct kobj_attribute async_attr = __ATTR(async_reclaim, 0600, memory_show, memory_store);
++static struct kobj_attribute reserve_attr = __ATTR(headroom_bp, 0600, memory_show, memory_store);
++static ssize_t status_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
++{
++	ssize_t len;
++
++	mutex_lock(&hint_lock);
++	len = sysfs_emit(buf, "frames=%lu tgid=%d cpu=%d floor_khz=%u load=%u queued=%d retried=%ld reclaimed=%ld\n",
++		frame_count, render_group, leased_policy ? (int)leased_policy->cpu : -1,
++		floor_khz, load_avg, atomic_read(&pending), atomic_long_read(&retried),
++		atomic_long_read(&reclaimed));
++	mutex_unlock(&hint_lock);
++	return len;
++}
++static struct kobj_attribute status_attr = __ATTR_RO(status);
++static struct attribute *onyx_attrs[] = {
++	&render_attr.attr, &floor_attr.attr, &async_attr.attr, &reserve_attr.attr,
++	&status_attr.attr, NULL,
++};
++static const struct attribute_group onyx_group = {
++	.name = "onyx",
++	.attrs = onyx_attrs,
++};
++static int __init onyx_policy_init(void)
++{
++	return sysfs_create_group(kernel_kobj, &onyx_group);
++}
++late_initcall(onyx_policy_init);
+diff --git a/mm/page_alloc.c b/mm/page_alloc.c
+index 009b042..4d5613f 100644
+--- a/mm/page_alloc.c
++++ b/mm/page_alloc.c
+@@ -60,6 +60,7 @@
+ #include <trace/hooks/mm.h>
+ 
+ #include <asm/div64.h>
++#include <linux/onyx_policy.h>
+ #include "internal.h"
+ #include "shuffle.h"
+ #include "page_reporting.h"
+@@ -6410,6 +6411,11 @@ static void __setup_per_zone_wmarks(void)
+ 
+ 		zone->watermark_boost = 0;
+ 		zone->_watermark[WMARK_LOW]  = min_wmark_pages(zone) + tmp;
++#ifdef CONFIG_ONYX_PUBLIC_POLICY
++		/* Start background reclaim sooner, preserving the allocator minimum. */
++		if (zone_idx(zone) <= ZONE_NORMAL)
++			zone->_watermark[WMARK_LOW] += onyx_lowmem_extra(zone_managed_pages(zone));
++#endif
+ 		zone->_watermark[WMARK_HIGH] = low_wmark_pages(zone) + tmp;
+ 		zone->_watermark[WMARK_PROMO] = high_wmark_pages(zone) + tmp;
+ 		trace_android_vh_init_adjust_zone_wmark(zone, tmp);
+diff --git a/mm/page_io.c b/mm/page_io.c
+index efd8235..c884ade 100644
+--- a/mm/page_io.c
++++ b/mm/page_io.c
+@@ -25,6 +25,10 @@
+ #include <linux/sched/task.h>
+ #include <linux/delayacct.h>
+ #include <linux/zswap.h>
++#include <linux/moduleparam.h>
++#include <linux/onyx_policy.h>
++#include <linux/slab.h>
++#include <linux/workqueue.h>
+ #include "swap.h"
+ 
+ #undef CREATE_TRACE_POINTS
+@@ -352,8 +356,56 @@ static void swap_writepage_bdev_sync(struct page *page,
+ 	__end_swap_bio_write(&bio);
+ }
+ 
++struct onyx_swap_work;
++#ifdef CONFIG_ONYX_PUBLIC_POLICY
++struct onyx_swap_work {
++	struct work_struct work;
++	struct bio *bio;
++};
++static struct workqueue_struct *compress_wq;
++static atomic_t inflight = ATOMIC_INIT(0);
++static bool kcompressd;
++module_param_named(onyx_kcompressd, kcompressd, bool, 0600);
++
++static int __init onyx_compress_init(void)
++{
++	compress_wq = alloc_workqueue("onyx_kcompressd", WQ_MEM_RECLAIM | WQ_UNBOUND, 2);
++	return compress_wq ? 0 : -ENOMEM;
++}
++subsys_initcall(onyx_compress_init);
++
++static void onyx_swap_write(struct work_struct *work)
++{
++	struct onyx_swap_work *job = container_of(work, struct onyx_swap_work, work);
++
++	submit_bio(job->bio);
++	kfree(job);
++	atomic_dec(&inflight);
++}
++
++static struct onyx_swap_work *onyx_prepare_swap(struct swap_info_struct *sis,
++					       struct writeback_control *wbc,
++					       struct page *page)
++{
++	struct onyx_swap_work *job;
++
++	if (!READ_ONCE(kcompressd) || !current_is_kswapd() || !compress_wq ||
++	    wbc->sync_mode != WB_SYNC_NONE || folio_test_large(page_folio(page)) ||
++	    !onyx_zram_device(sis->bdev) || !atomic_add_unless(&inflight, 1, 32))
++		return NULL;
++	job = kmalloc(sizeof(*job), GFP_NOWAIT | __GFP_NOWARN);
++	if (!job) {
++		atomic_dec(&inflight);
++		return NULL;
++	}
++	INIT_WORK(&job->work, onyx_swap_write);
++	return job;
++}
++#endif
++
+ static void swap_writepage_bdev_async(struct page *page,
+-		struct writeback_control *wbc, struct swap_info_struct *sis)
++		struct writeback_control *wbc, struct swap_info_struct *sis,
++		struct onyx_swap_work *job)
+ {
+ 	struct bio *bio;
+ 	struct folio *folio = page_folio(page);
+@@ -369,6 +421,13 @@ static void swap_writepage_bdev_async(struct page *page,
+ 	count_swpout_vm_event(folio);
+ 	folio_start_writeback(folio);
+ 	folio_unlock(folio);
++#ifdef CONFIG_ONYX_PUBLIC_POLICY
++	if (job) {
++		job->bio = bio;
++		queue_work(compress_wq, &job->work);
++		return;
++	}
++#endif
+ 	submit_bio(bio);
+ }
+ 
+@@ -377,6 +436,7 @@ void __swap_writepage(struct page *page, struct writeback_control *wbc)
+ 	struct swap_info_struct *sis = page_swap_info(page);
+ 	unsigned long sis_flags = 0;
+ 	unsigned long swap_writepage_start;
++	struct onyx_swap_work *job = NULL;
+ 
+ 	VM_BUG_ON_PAGE(!PageSwapCache(page), page);
+ 	trace_android_vh_swap_writepage_start(&swap_writepage_start);
+@@ -387,12 +447,16 @@ void __swap_writepage(struct page *page, struct writeback_control *wbc)
+ 	 */
+ 	sis_flags = data_race(sis->flags);
+ 	trace_android_vh_swap_writepage(&sis_flags, page);
++#ifdef CONFIG_ONYX_PUBLIC_POLICY
++	if (!(sis_flags & SWP_FS_OPS))
++		job = onyx_prepare_swap(sis, wbc, page);
++#endif
+ 	if (sis_flags & SWP_FS_OPS)
+ 		swap_writepage_fs(page, wbc);
+-	else if (sis_flags & __SWP_WRITE_SYNCHRONOUS_IO)
++	else if (!job && (sis_flags & __SWP_WRITE_SYNCHRONOUS_IO))
+ 		swap_writepage_bdev_sync(page, wbc, sis);
+ 	else
+-		swap_writepage_bdev_async(page, wbc, sis);
++		swap_writepage_bdev_async(page, wbc, sis, job);
+ 
+ 	trace_android_vh_swap_writepage_end(page, wbc,
+ 		swap_writepage_start);
+diff --git a/mm/vmscan.c b/mm/vmscan.c
+index e72daea..5f7bac1 100644
+--- a/mm/vmscan.c
++++ b/mm/vmscan.c
+@@ -65,6 +65,7 @@
+ #include <linux/balloon_compaction.h>
+ #include <linux/sched/sysctl.h>
+ 
++#include <linux/onyx_policy.h>
+ #include "internal.h"
+ #include "swap.h"
+ 
+@@ -1829,8 +1830,14 @@ retry:
+ 		folio = lru_to_folio(folio_list);
+ 		list_del(&folio->lru);
+ 
+-		if (!folio_trylock(folio))
++		if (!folio_trylock(folio)) {
++#ifdef CONFIG_ONYX_PUBLIC_POLICY
++			if (current_is_kswapd() && !ignore_references && !sc->order &&
++			    !cgroup_reclaim(sc) && onyx_defer_file_folio(folio))
++				continue;
++#endif
+ 			goto keep;
++		}
+ 
+ 		VM_BUG_ON_FOLIO(folio_test_active(folio), folio);
+ 

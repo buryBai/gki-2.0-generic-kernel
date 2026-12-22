@@ -1,0 +1,547 @@
+diff --git a/drivers/android/vendor_hooks.c b/drivers/android/vendor_hooks.c
+--- a/drivers/android/vendor_hooks.c
++++ b/drivers/android/vendor_hooks.c
+@@ -347,6 +347,7 @@
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_should_fault_around);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_mem_cgroup_charge);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_mem_cgroup_id_remove);
++EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_mem_cgroup_handle_over_high);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_mem_cgroup_css_offline);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_mem_cgroup_css_online);
+ EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_mem_cgroup_free);
+diff --git a/drivers/usb/gadget/function/f_mass_storage.c b/drivers/usb/gadget/function/f_mass_storage.c
+--- a/drivers/usb/gadget/function/f_mass_storage.c
++++ b/drivers/usb/gadget/function/f_mass_storage.c
+@@ -2670,7 +2670,7 @@
+ 	struct fsg_lun		*curlun = fsg_lun_from_dev(dev);
+ 	struct rw_semaphore	*filesem = dev_get_drvdata(dev);
+ 
+-	return fsg_store_nofua(curlun, filesem, buf, count);
++	return fsg_store_nofua_with_filesem(curlun, filesem, buf, count);
+ }
+ 
+ static ssize_t file_store(struct device *dev, struct device_attribute *attr,
+@@ -3252,7 +3252,7 @@
+ 	struct fsg_lun_opts *opts = to_fsg_lun_opts(item);
+ 	struct fsg_opts *fsg_opts = to_fsg_opts(opts->group.cg_item.ci_parent);
+ 
+-	return fsg_store_nofua(opts->lun, &fsg_opts->common->filesem, page, len);
++	return fsg_store_nofua_with_filesem(opts->lun, &fsg_opts->common->filesem, page, len);
+ }
+ 
+ CONFIGFS_ATTR(fsg_lun_opts_, nofua);
+diff --git a/drivers/usb/gadget/function/storage_common.c b/drivers/usb/gadget/function/storage_common.c
+--- a/drivers/usb/gadget/function/storage_common.c
++++ b/drivers/usb/gadget/function/storage_common.c
+@@ -415,7 +415,7 @@
+ }
+ EXPORT_SYMBOL_GPL(fsg_store_ro);
+ 
+-ssize_t fsg_store_nofua(struct fsg_lun *curlun, struct rw_semaphore *filesem,
++ssize_t fsg_store_nofua_with_filesem(struct fsg_lun *curlun, struct rw_semaphore *filesem,
+ 			const char *buf, size_t count)
+ {
+ 	bool		nofua;
+@@ -433,6 +433,23 @@
+ 
+ 	curlun->nofua = nofua;
+ 
++	return count;
++}
++EXPORT_SYMBOL_GPL(fsg_store_nofua_with_filesem);
++
++ssize_t fsg_store_nofua(struct fsg_lun *curlun, const char *buf, size_t count)
++{
++	bool nofua;
++	int ret;
++
++	ret = kstrtobool(buf, &nofua);
++	if (ret)
++		return ret;
++
++	if (!nofua && curlun->nofua)
++		fsg_lun_fsync_sub(curlun);
++
++	curlun->nofua = nofua;
+ 	return count;
+ }
+ EXPORT_SYMBOL_GPL(fsg_store_nofua);
+diff --git a/drivers/usb/gadget/function/storage_common.h b/drivers/usb/gadget/function/storage_common.h
+--- a/drivers/usb/gadget/function/storage_common.h
++++ b/drivers/usb/gadget/function/storage_common.h
+@@ -210,7 +210,8 @@
+ ssize_t fsg_show_removable(struct fsg_lun *curlun, char *buf);
+ ssize_t fsg_store_ro(struct fsg_lun *curlun, struct rw_semaphore *filesem,
+ 		     const char *buf, size_t count);
+-ssize_t fsg_store_nofua(struct fsg_lun *curlun, struct rw_semaphore *filesem,
++ssize_t fsg_store_nofua(struct fsg_lun *curlun, const char *buf, size_t count);
++ssize_t fsg_store_nofua_with_filesem(struct fsg_lun *curlun, struct rw_semaphore *filesem,
+ 			const char *buf, size_t count);
+ ssize_t fsg_store_file(struct fsg_lun *curlun, struct rw_semaphore *filesem,
+ 		       const char *buf, size_t count);
+diff --git a/fs/9p/vfs_dir.c b/fs/9p/vfs_dir.c
+--- a/fs/9p/vfs_dir.c
++++ b/fs/9p/vfs_dir.c
+@@ -157,7 +157,7 @@
+ 	struct p9_fid *fid;
+ 	int buflen;
+ 	struct p9_rdir *rdir;
+-	struct p9_dirent curdirent;
++	struct p9_dirent_alloc curdirent;
+ 
+ 	p9_debug(P9_DEBUG_VFS, "name %pD\n", file);
+ 	fid = file->private_data;
+@@ -185,7 +185,7 @@
+ 
+ 		while (rdir->head < rdir->tail) {
+ 
+-			err = p9dirent_read(fid->clnt, rdir->buf + rdir->head,
++			err = p9dirent_read_alloc(fid->clnt, rdir->buf + rdir->head,
+ 					    rdir->tail - rdir->head,
+ 					    &curdirent);
+ 			if (err < 0) {
+diff --git a/include/linux/mroute_base.h b/include/linux/mroute_base.h
+--- a/include/linux/mroute_base.h
++++ b/include/linux/mroute_base.h
+@@ -142,7 +142,9 @@
+ 		struct {
+ 			unsigned long expires;
+ 			struct sk_buff_head unresolved;
++#ifndef __GENKSYMS__
+ 			struct sk_buff_head nl_queries;
++#endif
+ 		} unres;
+ 		struct {
+ 			unsigned long last_assert;
+@@ -160,6 +162,10 @@
+ 	struct rcu_head	rcu;
+ 	void (*free)(struct rcu_head *head);
+ };
++
++/* The resolved member fixes the size and alignment of this union. */
++static_assert(sizeof_field(struct mr_mfc, mfc_un.unres) <= sizeof_field(struct mr_mfc, mfc_un.res));
++static_assert(__alignof__(((struct mr_mfc *)0)->mfc_un.unres) <= __alignof__(((struct mr_mfc *)0)->mfc_un.res));
+ 
+ static inline void mr_cache_put(struct mr_mfc *c)
+ {
+diff --git a/include/net/9p/client.h b/include/net/9p/client.h
+--- a/include/net/9p/client.h
++++ b/include/net/9p/client.h
+@@ -169,6 +169,13 @@
+  */
+ 
+ struct p9_dirent {
++	struct p9_qid qid;
++	u64 d_off;
++	unsigned char d_type;
++	char d_name[256];
++};
++
++struct p9_dirent_alloc {
+ 	struct p9_qid qid;
+ 	u64 d_off;
+ 	unsigned char d_type;
+@@ -210,6 +217,8 @@
+ int p9_client_readdir(struct p9_fid *fid, char *data, u32 count, u64 offset);
+ int p9dirent_read(struct p9_client *clnt, char *buf, int len,
+ 		  struct p9_dirent *dirent);
++int p9dirent_read_alloc(struct p9_client *clnt, char *buf, int len,
++		  struct p9_dirent_alloc *dirent);
+ struct p9_wstat *p9_client_stat(struct p9_fid *fid);
+ int p9_client_wstat(struct p9_fid *fid, struct p9_wstat *wst);
+ int p9_client_setattr(struct p9_fid *fid, struct p9_iattr_dotl *attr);
+diff --git a/include/net/inet_common.h b/include/net/inet_common.h
+--- a/include/net/inet_common.h
++++ b/include/net/inet_common.h
+@@ -26,6 +26,8 @@
+ int inet_stream_connect(struct socket *sock, struct sockaddr *uaddr,
+ 			int addr_len, int flags);
+ int __inet_stream_connect(struct socket *sock, struct sockaddr *uaddr,
++			  int addr_len, int flags, int is_sendmsg);
++int __inet_stream_connect_defer(struct socket *sock, struct sockaddr *uaddr,
+ 			  int addr_len, int flags, bool defer_connect);
+ int inet_dgram_connect(struct socket *sock, struct sockaddr *uaddr,
+ 		       int addr_len, int flags);
+diff --git a/include/net/netfilter/nf_queue.h b/include/net/netfilter/nf_queue.h
+--- a/include/net/netfilter/nf_queue.h
++++ b/include/net/netfilter/nf_queue.h
+@@ -21,12 +21,17 @@
+ 	struct net_device	*physout;
+ #endif
+ 	struct nf_hook_state	state;
++	bool			nf_ct_is_unconfirmed;
++#ifndef __GENKSYMS__
+ 	bool			in_nf_duplicate;
+-	bool			nf_ct_is_unconfirmed;
++#endif
+ 	u16			size; /* sizeof(entry) + saved route keys */
+ 
+ 	/* extra space to store route keys */
+ };
++
++static_assert(offsetof(struct nf_queue_entry, size) ==
++	      ALIGN(offsetofend(struct nf_queue_entry, nf_ct_is_unconfirmed), __alignof__(u16)));
+ 
+ #define nf_queue_entry_reroute(x) ((void *)x + sizeof(struct nf_queue_entry))
+ 
+diff --git a/include/net/route.h b/include/net/route.h
+--- a/include/net/route.h
++++ b/include/net/route.h
+@@ -187,7 +187,9 @@
+ int ip_mc_validate_source(struct sk_buff *skb, __be32 daddr, __be32 saddr,
+ 			  u8 tos, struct net_device *dev,
+ 			  struct in_device *in_dev, u32 *itag);
+-int ip_route_input_noref(struct sk_buff *skb, __be32 daddr, __be32 saddr,
++int ip_route_input_noref(struct sk_buff *skb, __be32 dst, __be32 src,
++			 u8 tos, struct net_device *devin);
++int ip_route_input_noref_dscp(struct sk_buff *skb, __be32 daddr, __be32 saddr,
+ 			 dscp_t dscp, struct net_device *dev);
+ int ip_route_use_hint(struct sk_buff *skb, __be32 dst, __be32 src,
+ 		      u8 tos, struct net_device *devin,
+@@ -199,7 +201,7 @@
+ 	int err;
+ 
+ 	rcu_read_lock();
+-	err = ip_route_input_noref(skb, dst, src, dscp, devin);
++	err = ip_route_input_noref_dscp(skb, dst, src, dscp, devin);
+ 	if (!err) {
+ 		skb_dst_force(skb);
+ 		if (!skb_dst(skb))
+diff --git a/include/net/tcp.h b/include/net/tcp.h
+--- a/include/net/tcp.h
++++ b/include/net/tcp.h
+@@ -443,8 +443,12 @@
+ 			 struct tcphdr *th, u32 th_len, u32 *cookie);
+ u16 tcp_v6_get_syncookie(struct sock *sk, struct ipv6hdr *iph,
+ 			 struct tcphdr *th, u32 th_len, u32 *cookie);
+-u16 tcp_parse_mss_option(const struct tcphdr *th, u32 th_len, u16 user_mss);
++u16 tcp_parse_mss_option(const struct tcphdr *th, u16 user_mss);
++u16 tcp_parse_mss_option_len(const struct tcphdr *th, u32 th_len, u16 user_mss);
+ u16 tcp_get_syncookie_mss(struct request_sock_ops *rsk_ops,
++			  const struct tcp_request_sock_ops *af_ops,
++			  struct sock *sk, struct tcphdr *th);
++u16 tcp_get_syncookie_mss_len(struct request_sock_ops *rsk_ops,
+ 			  const struct tcp_request_sock_ops *af_ops,
+ 			  struct sock *sk, struct tcphdr *th, u32 th_len);
+ /*
+diff --git a/include/net/xfrm.h b/include/net/xfrm.h
+--- a/include/net/xfrm.h
++++ b/include/net/xfrm.h
+@@ -2196,6 +2196,8 @@
+ #if (IS_BUILTIN(CONFIG_XFRM_INTERFACE) && IS_ENABLED(CONFIG_DEBUG_INFO_BTF)) || \
+     (IS_MODULE(CONFIG_XFRM_INTERFACE) && IS_ENABLED(CONFIG_DEBUG_INFO_BTF_MODULES))
+ 
++extern struct metadata_dst __percpu *xfrm_bpf_md_dst;
++
+ int register_xfrm_interface_bpf(void);
+ 
+ #else
+diff --git a/include/trace/hooks/mm.h b/include/trace/hooks/mm.h
+--- a/include/trace/hooks/mm.h
++++ b/include/trace/hooks/mm.h
+@@ -218,6 +218,9 @@
+ DECLARE_HOOK(android_vh_mem_cgroup_css_online,
+ 	TP_PROTO(struct cgroup_subsys_state *css, struct mem_cgroup *memcg),
+ 	TP_ARGS(css, memcg));
++DECLARE_HOOK(android_vh_mem_cgroup_handle_over_high,
++	TP_PROTO(bool *record_psi),
++	TP_ARGS(record_psi));
+ DECLARE_HOOK(android_vh_mem_cgroup_css_offline,
+ 	TP_PROTO(struct cgroup_subsys_state *css, struct mem_cgroup *memcg),
+ 	TP_ARGS(css, memcg));
+diff --git a/mm/memcontrol.c b/mm/memcontrol.c
+--- a/mm/memcontrol.c
++++ b/mm/memcontrol.c
+@@ -2675,6 +2675,8 @@
+  */
+ void mem_cgroup_handle_over_high(gfp_t gfp_mask)
+ {
++	bool record_psi = false;
++	unsigned long pflags;
+ 	unsigned long penalty_jiffies;
+ 	unsigned long nr_reclaimed;
+ 	unsigned int nr_pages = current->memcg_nr_pages_over_high;
+@@ -2743,7 +2745,12 @@
+ 	 * schedule_timeout_killable sets TASK_KILLABLE). This means we don't
+ 	 * need to account for any ill-begotten jiffies to pay them off later.
+ 	 */
++	trace_android_vh_mem_cgroup_handle_over_high(&record_psi);
++	if (record_psi)
++		psi_memstall_enter(&pflags);
+ 	schedule_timeout_killable(penalty_jiffies);
++	if (record_psi)
++		psi_memstall_leave(&pflags);
+ 
+ out:
+ 	css_put(&memcg->css);
+diff --git a/net/9p/protocol.c b/net/9p/protocol.c
+--- a/net/9p/protocol.c
++++ b/net/9p/protocol.c
+@@ -766,8 +766,8 @@
+ 	pdu->size = 0;
+ }
+ 
+-int p9dirent_read(struct p9_client *clnt, char *buf, int len,
+-		  struct p9_dirent *dirent)
++int p9dirent_read_alloc(struct p9_client *clnt, char *buf, int len,
++		  struct p9_dirent_alloc *dirent)
+ {
+ 	struct p9_fcall fake_pdu;
+ 	int ret;
+@@ -790,4 +790,24 @@
+ 
+ 	return fake_pdu.offset;
+ }
++EXPORT_SYMBOL(p9dirent_read_alloc);
++
++int p9dirent_read(struct p9_client *clnt, char *buf, int len,
++		  struct p9_dirent *dirent)
++{
++	struct p9_dirent_alloc entry;
++	int consumed, ret;
++
++	consumed = p9dirent_read_alloc(clnt, buf, len, &entry);
++	if (consumed < 0)
++		return consumed;
++	ret = strscpy(dirent->d_name, entry.d_name, sizeof(dirent->d_name));
++	kfree(entry.d_name);
++	if (ret < 0)
++		return ret;
++	dirent->qid = entry.qid;
++	dirent->d_off = entry.d_off;
++	dirent->d_type = entry.d_type;
++	return consumed;
++}
+ EXPORT_SYMBOL(p9dirent_read);
+diff --git a/net/core/filter.c b/net/core/filter.c
+--- a/net/core/filter.c
++++ b/net/core/filter.c
+@@ -5968,6 +5968,9 @@
+ 	.arg3_type	= ARG_CONST_SIZE,
+ };
+ 
++struct metadata_dst __percpu *xfrm_bpf_md_dst;
++EXPORT_SYMBOL_GPL(xfrm_bpf_md_dst);
++
+ #ifdef CONFIG_XFRM
+ 
+ BPF_CALL_5(bpf_skb_get_xfrm_state, struct sk_buff *, skb, u32, index,
+@@ -7976,7 +7979,7 @@
+ 	if (unlikely(th_len < sizeof(*th) || th_len != th->doff * 4))
+ 		return -EINVAL;
+ 
+-	mss = tcp_parse_mss_option(th, th_len, 0) ?: TCP_MSS_DEFAULT;
++	mss = tcp_parse_mss_option_len(th, th_len, 0) ?: TCP_MSS_DEFAULT;
+ 	cookie = __cookie_v4_init_sequence(iph, th, &mss);
+ 
+ 	return cookie | ((u64)mss << 32);
+@@ -8005,7 +8008,7 @@
+ 	if (unlikely(th_len < sizeof(*th) || th_len != th->doff * 4))
+ 		return -EINVAL;
+ 
+-	mss = tcp_parse_mss_option(th, th_len, 0) ?: mss_clamp;
++	mss = tcp_parse_mss_option_len(th, th_len, 0) ?: mss_clamp;
+ 	cookie = __cookie_v6_init_sequence(iph, th, &mss);
+ 
+ 	return cookie | ((u64)mss << 32);
+diff --git a/net/ipv4/af_inet.c b/net/ipv4/af_inet.c
+--- a/net/ipv4/af_inet.c
++++ b/net/ipv4/af_inet.c
+@@ -626,7 +626,7 @@
+  *	Connect to a remote host. There is regrettably still a little
+  *	TCP 'magic' in here.
+  */
+-int __inet_stream_connect(struct socket *sock, struct sockaddr *uaddr,
++int __inet_stream_connect_defer(struct socket *sock, struct sockaddr *uaddr,
+ 			  int addr_len, int flags, bool defer_connect)
+ {
+ 	struct sock *sk = sock->sk;
+@@ -640,7 +640,7 @@
+ 	 * we already have a valid cookie for this socket.
+ 	 * In this case, user can call write() after connect().
+ 	 * write() will invoke tcp_sendmsg_fastopen() which calls
+-	 * __inet_stream_connect().
++	 * __inet_stream_connect_defer().
+ 	 */
+ 	if (uaddr) {
+ 		if (addr_len < sizeof(uaddr->sa_family))
+@@ -744,6 +744,14 @@
+ 		sock->state = SS_DISCONNECTING;
+ 	goto out;
+ }
++EXPORT_SYMBOL(__inet_stream_connect_defer);
++
++int __inet_stream_connect(struct socket *sock, struct sockaddr *uaddr,
++			  int addr_len, int flags, int is_sendmsg)
++{
++	return __inet_stream_connect_defer(sock, uaddr, addr_len, flags,
++					   is_sendmsg && inet_test_bit(DEFER_CONNECT, sock->sk));
++}
+ EXPORT_SYMBOL(__inet_stream_connect);
+ 
+ int inet_stream_connect(struct socket *sock, struct sockaddr *uaddr,
+@@ -752,7 +760,7 @@
+ 	int err;
+ 
+ 	lock_sock(sock->sk);
+-	err = __inet_stream_connect(sock, uaddr, addr_len, flags, false);
++	err = __inet_stream_connect_defer(sock, uaddr, addr_len, flags, false);
+ 	release_sock(sock->sk);
+ 	return err;
+ }
+diff --git a/net/ipv4/route.c b/net/ipv4/route.c
+--- a/net/ipv4/route.c
++++ b/net/ipv4/route.c
+@@ -2552,7 +2552,7 @@
+ 	return ip_route_input_slow(skb, daddr, saddr, tos, dev, res);
+ }
+ 
+-int ip_route_input_noref(struct sk_buff *skb, __be32 daddr, __be32 saddr,
++int ip_route_input_noref_dscp(struct sk_buff *skb, __be32 daddr, __be32 saddr,
+ 			 dscp_t dscp, struct net_device *dev)
+ {
+ 	struct fib_result res;
+@@ -2561,6 +2561,21 @@
+ 	rcu_read_lock();
+ 	err = ip_route_input_rcu(skb, daddr, saddr, inet_dscp_to_dsfield(dscp),
+ 				 dev, &res);
++	rcu_read_unlock();
++
++	return err;
++}
++EXPORT_SYMBOL(ip_route_input_noref_dscp);
++
++int ip_route_input_noref(struct sk_buff *skb, __be32 dst, __be32 src,
++			 u8 tos, struct net_device *devin)
++{
++	struct fib_result res;
++	int err;
++
++	tos &= IPTOS_RT_MASK;
++	rcu_read_lock();
++	err = ip_route_input_rcu(skb, dst, src, tos, devin, &res);
+ 	rcu_read_unlock();
+ 
+ 	return err;
+diff --git a/net/ipv4/tcp.c b/net/ipv4/tcp.c
+--- a/net/ipv4/tcp.c
++++ b/net/ipv4/tcp.c
+@@ -1031,7 +1031,7 @@
+ 		}
+ 	}
+ 	flags = (msg->msg_flags & MSG_DONTWAIT) ? O_NONBLOCK : 0;
+-	err = __inet_stream_connect(sk->sk_socket, uaddr,
++	err = __inet_stream_connect_defer(sk->sk_socket, uaddr,
+ 				    msg->msg_namelen, flags, defer_connect);
+ 	/* fastopen_req could already be freed in __inet_stream_connect
+ 	 * if the connection times out or gets rst
+diff --git a/net/ipv4/tcp_input.c b/net/ipv4/tcp_input.c
+--- a/net/ipv4/tcp_input.c
++++ b/net/ipv4/tcp_input.c
+@@ -4108,7 +4108,7 @@
+ /* Try to parse the MSS option from the TCP header. Return 0 on failure, clamped
+  * value on success.
+  */
+-u16 tcp_parse_mss_option(const struct tcphdr *th, u32 th_len, u16 user_mss)
++u16 tcp_parse_mss_option_len(const struct tcphdr *th, u32 th_len, u16 user_mss)
+ {
+ 	const unsigned char *ptr = (const unsigned char *)(th + 1);
+ 	int length = th_len - sizeof(struct tcphdr);
+@@ -4146,6 +4146,12 @@
+ 		}
+ 	}
+ 	return mss;
++}
++EXPORT_SYMBOL_GPL(tcp_parse_mss_option_len);
++
++u16 tcp_parse_mss_option(const struct tcphdr *th, u16 user_mss)
++{
++	return tcp_parse_mss_option_len(th, th->doff * 4, user_mss);
+ }
+ EXPORT_SYMBOL_GPL(tcp_parse_mss_option);
+ 
+@@ -7082,7 +7088,7 @@
+ /* If a SYN cookie is required and supported, returns a clamped MSS value to be
+  * used for SYN cookie generation.
+  */
+-u16 tcp_get_syncookie_mss(struct request_sock_ops *rsk_ops,
++u16 tcp_get_syncookie_mss_len(struct request_sock_ops *rsk_ops,
+ 			  const struct tcp_request_sock_ops *af_ops,
+ 			  struct sock *sk, struct tcphdr *th, u32 th_len)
+ {
+@@ -7101,11 +7107,19 @@
+ 		return 0;
+ 	}
+ 
+-	mss = tcp_parse_mss_option(th, th_len, READ_ONCE(tp->rx_opt.user_mss));
++	mss = tcp_parse_mss_option_len(th, th_len, READ_ONCE(tp->rx_opt.user_mss));
+ 	if (!mss)
+ 		mss = af_ops->mss_clamp;
+ 
+ 	return mss;
++}
++EXPORT_SYMBOL_GPL(tcp_get_syncookie_mss_len);
++
++u16 tcp_get_syncookie_mss(struct request_sock_ops *rsk_ops,
++			  const struct tcp_request_sock_ops *af_ops,
++			  struct sock *sk, struct tcphdr *th)
++{
++	return tcp_get_syncookie_mss_len(rsk_ops, af_ops, sk, th, th->doff * 4);
+ }
+ EXPORT_SYMBOL_GPL(tcp_get_syncookie_mss);
+ 
+diff --git a/net/ipv4/tcp_ipv4.c b/net/ipv4/tcp_ipv4.c
+--- a/net/ipv4/tcp_ipv4.c
++++ b/net/ipv4/tcp_ipv4.c
+@@ -1720,7 +1720,7 @@
+ {
+ 	u16 mss = 0;
+ #ifdef CONFIG_SYN_COOKIES
+-	mss = tcp_get_syncookie_mss(&tcp_request_sock_ops,
++	mss = tcp_get_syncookie_mss_len(&tcp_request_sock_ops,
+ 				    &tcp_request_sock_ipv4_ops, sk, th, th_len);
+ 	if (mss) {
+ 		*cookie = __cookie_v4_init_sequence(iph, th, &mss);
+diff --git a/net/ipv6/tcp_ipv6.c b/net/ipv6/tcp_ipv6.c
+--- a/net/ipv6/tcp_ipv6.c
++++ b/net/ipv6/tcp_ipv6.c
+@@ -1140,7 +1140,7 @@
+ {
+ 	u16 mss = 0;
+ #ifdef CONFIG_SYN_COOKIES
+-	mss = tcp_get_syncookie_mss(&tcp6_request_sock_ops,
++	mss = tcp_get_syncookie_mss_len(&tcp6_request_sock_ops,
+ 				    &tcp_request_sock_ipv6_ops, sk, th, th_len);
+ 	if (mss) {
+ 		*cookie = __cookie_v6_init_sequence(iph, th, &mss);
+diff --git a/net/mptcp/protocol.c b/net/mptcp/protocol.c
+--- a/net/mptcp/protocol.c
++++ b/net/mptcp/protocol.c
+@@ -1829,7 +1829,7 @@
+ 
+ 	/* do the blocking bits of inet_stream_connect outside the ssk socket lock */
+ 	if (ret == -EINPROGRESS && !(msg->msg_flags & MSG_DONTWAIT)) {
+-		ret = __inet_stream_connect(sk->sk_socket, msg->msg_name,
++		ret = __inet_stream_connect_defer(sk->sk_socket, msg->msg_name,
+ 					    msg->msg_namelen, msg->msg_flags, true);
+ 
+ 		/* Keep the same behaviour of plain TCP: zero the copied bytes in
+@@ -1839,7 +1839,7 @@
+ 			*copied_syn = 0;
+ 	} else if (ret && ret != -EINPROGRESS) {
+ 		/* The disconnect() op called by tcp_sendmsg_fastopen()/
+-		 * __inet_stream_connect() can fail, due to looking check,
++		 * __inet_stream_connect_defer() can fail, due to looking check,
+ 		 * see mptcp_disconnect().
+ 		 * Attempt it again outside the problematic scope.
+ 		 */
+@@ -3961,7 +3961,7 @@
+ 		lock_sock(ssk);
+ 
+ 	/* the following mirrors closely a very small chunk of code from
+-	 * __inet_stream_connect()
++	 * __inet_stream_connect_defer()
+ 	 */
+ 	if (ssk->sk_state != TCP_CLOSE)
+ 		goto out;
+

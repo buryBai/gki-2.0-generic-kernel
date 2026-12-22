@@ -1,0 +1,111 @@
+diff --git a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
+index 042bd51..b9aff2a 100644
+--- a/kernel/sched/hmbird/hmbird.c
++++ b/kernel/sched/hmbird/hmbird.c
+@@ -2121,18 +2121,43 @@ static bool watchdog_task_watched(const struct task_struct *p)
+ 	return !list_empty(&get_hmbird_ts(p)->watchdog_node);
+ }
+ 
+-static void watchdog_watch_task(struct rq *rq, struct task_struct *p)
++static bool watchdog_watch_task(struct rq *rq, struct task_struct *p)
+ {
++	struct hmbird_entity *entity = get_hmbird_ts(p);
++	bool watched, dispatched;
++
+ 	lockdep_assert_rq_held(rq);
+-	if (test_bit(ffs(HMBIRD_TASK_WATCHDOG_RESET), (unsigned long *)&get_hmbird_ts(p)->flags))
+-		get_hmbird_ts(p)->runnable_at = jiffies;
+-	clear_bit(ffs(HMBIRD_TASK_WATCHDOG_RESET), (unsigned long *)&get_hmbird_ts(p)->flags);
+-	list_add_tail(&get_hmbird_ts(p)->watchdog_node, &get_hmbird_rq(rq)->watchdog_list);
++	watched = !list_empty(&entity->watchdog_node);
++	dispatched = !!entity->dsq;
++
++	/*
++	 * QUEUED covers both the running task and tasks waiting for a CPU.
++	 * Repeating put_prev on a waiting task must not relink either node.
++	 * A remote consumer can unlink the FIFO under the DSQ lock, but keeps
++	 * entity->dsq set until it owns both rq locks. Leave its claim alone.
++	 */
++	if (unlikely(watched || dispatched)) {
++		if (watched != dispatched) {
++			WRITE_ONCE(sw_type, HMBIRD_SWITCH_ERR_DSQ);
++			if (hmbird_queue_error())
++				printk_deferred(KERN_ERR "onyx_hmbird: queue mismatch cpu=%d pid=%d watched=%d dsq=%d\n",
++						cpu_of(rq), p->pid, watched, dispatched);
++		}
++		if (watched)
++			return !dispatched;
++	}
++
++	if (test_and_clear_bit(ffs(HMBIRD_TASK_WATCHDOG_RESET),
++			       (unsigned long *)&entity->flags))
++		entity->runnable_at = jiffies;
++	list_add_tail(&entity->watchdog_node, &get_hmbird_rq(rq)->watchdog_list);
++	return !dispatched;
+ }
+ 
+ static void watchdog_unwatch_task(struct task_struct *p, bool reset_timeout)
+ {
+-	list_del_init(&get_hmbird_ts(p)->watchdog_node);
++	if (watchdog_task_watched(p))
++		list_del_init(&get_hmbird_ts(p)->watchdog_node);
+ 	if (reset_timeout)
+ 		set_bit(ffs(HMBIRD_TASK_WATCHDOG_RESET), (unsigned long *)&get_hmbird_ts(p)->flags);
+ }
+@@ -2161,20 +2186,18 @@ static void enqueue_task_hmbird(struct rq *rq, struct task_struct *p, int enq_fl
+ 		return;
+ 	}
+ 
+-	watchdog_watch_task(rq, p);
+ 	set_bit(ffs(HMBIRD_TASK_QUEUED), (unsigned long *)&get_hmbird_ts(p)->flags);
+ 	get_hmbird_rq(rq)->nr_running++;
+ 	add_nr_running(rq, 1);
+ 
+-	do_enqueue_task(rq, p, enq_flags, sticky_cpu);
++	if (watchdog_watch_task(rq, p))
++		do_enqueue_task(rq, p, enq_flags, sticky_cpu);
+ }
+ 
+ static void ops_dequeue(struct task_struct *p, u64 deq_flags)
+ {
+ 	u64 opss;
+ 
+-	watchdog_unwatch_task(p, false);
+-
+ 	/* acquire ensures that we see the preceding updates on QUEUED */
+ 	opss = atomic64_read_acquire(&get_hmbird_ts(p)->ops_state);
+ 
+@@ -2225,6 +2248,7 @@ static void dequeue_task_hmbird(struct rq *rq, struct task_struct *p, int deq_fl
+ 		return;
+ 	}
+ 
++	watchdog_unwatch_task(p, false);
+ 	ops_dequeue(p, deq_flags);
+ 
+ 	if (slim_walt_ctrl) {
+@@ -2657,6 +2681,7 @@ static void systrace_output_cpu_ds(struct rq *rq, struct task_struct *p)
+ 
+ static void set_next_task_hmbird(struct rq *rq, struct task_struct *p, bool first)
+ {
++	watchdog_unwatch_task(p, true);
+ 	if (test_bit(ffs(HMBIRD_TASK_QUEUED), (unsigned long *)&get_hmbird_ts(p)->flags)) {
+ 		/*
+ 		 * Core-sched might decide to execute @p before it is
+@@ -2673,7 +2698,6 @@ static void set_next_task_hmbird(struct rq *rq, struct task_struct *p, bool firs
+ 			hmbird_update_task_ravg_rqclock_wrapper(p, rq, PICK_NEXT_TASK);
+ 	}
+ 
+-	watchdog_unwatch_task(p, true);
+ 	slim_trace_show_cpu_consume_dsq_idx(smp_processor_id(), get_hmbird_ts(p)->gdsq_idx);
+ 	systrace_output_cpu_ds(rq, p);
+ 	/*
+@@ -2707,7 +2731,8 @@ static void put_prev_task_hmbird(struct rq *rq, struct task_struct *p)
+ 	slim_trace_show_cpu_consume_dsq_idx(smp_processor_id(), 0);
+ 
+ 	if (test_bit(ffs(HMBIRD_TASK_QUEUED), (unsigned long *)&get_hmbird_ts(p)->flags)) {
+-		watchdog_watch_task(rq, p);
++		if (!watchdog_watch_task(rq, p))
++			return;
+ 
+ 		if (is_pipeline_task(p)) {
+ 			do_enqueue_task(rq, p, HMBIRD_ENQ_LOCAL, -1);

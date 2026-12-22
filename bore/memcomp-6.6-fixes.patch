@@ -1,0 +1,132 @@
+diff --git a/include/linux/memcomp.h b/include/linux/memcomp.h
+index dc8afd7fe7f3952c650f691976f92b3d0ec68821..f41bb886da191af76285642e576fbe95127949e1 100644
+--- a/include/linux/memcomp.h
++++ b/include/linux/memcomp.h
+@@ -134,6 +134,7 @@ void memcomp_invalidate_folio(struct folio *folio);
+ bool memcomp_release_folio(struct folio *folio);
+ int memcomp_migrate_folio(struct folio *dst, struct folio *src);
+ void memcomp_migrate_folio_rollback(struct folio *dst, struct folio *src);
++bool memcomp_migrate_folio_commit(struct folio *dst, struct folio *src);
+ unsigned int memcomp_entry_nr_pages(unsigned long token,
+ 				    unsigned long *base_token);
+ /*
+@@ -356,6 +357,12 @@ static inline void memcomp_migrate_folio_rollback(struct folio *dst,
+ {
+ }
+ 
++static inline bool memcomp_migrate_folio_commit(struct folio *dst,
++						 struct folio *src)
++{
++	return false;
++}
++
+ static inline unsigned int memcomp_entry_nr_pages(unsigned long token,
+ 						  unsigned long *base_token)
+ {
+diff --git a/mm/memcomp/api.h b/mm/memcomp/api.h
+index dc9a934481eb4b551525371407e1bba4f7ef9424..81108ec5c0cc29be6e2fe578e9dac89279f33768 100644
+--- a/mm/memcomp/api.h
++++ b/mm/memcomp/api.h
+@@ -141,6 +141,11 @@ void memcomp_migrate_folio_rollback(struct folio *dst, struct folio *src)
+ 	mc16_migrate_folio_rollback(dst, src);
+ }
+ 
++bool memcomp_migrate_folio_commit(struct folio *dst, struct folio *src)
++{
++	return mc16_migrate_folio_commit(dst, src);
++}
++
+ vm_fault_t memcomp_load(struct vm_fault *vmf, bool *locked)
+ {
+ 	unsigned int nr_pages = 1;
+diff --git a/mm/memcomp/migrate.h b/mm/memcomp/migrate.h
+index 66c06ec4d34744869d1e310bad23b6e8fb6c3072..f5876beef75d159542d53d46c84ce40ca0e084b5 100644
+--- a/mm/memcomp/migrate.h
++++ b/mm/memcomp/migrate.h
+@@ -74,8 +74,10 @@ static inline int mc16_migrate_folio(struct folio *dst, struct folio *src)
+ 		return 0;
+ 	swap = src->swap;
+ 	if (!folio_memcomp_reserved(src)) {
+-		if (folio_test_incompressible(src))
++		if (folio_test_incompressible(src)) {
+ 			dst->swap = swap;
++			return 1;
++		}
+ 		return 0;
+ 	}
+ 	token = swp_offset(swap);
+@@ -126,27 +128,49 @@ mc16_migrate_folio_rollback(struct folio *dst, struct folio *src)
+ 	struct memcomp_ref refs[MEMCOMP_MAX_COMPRESS_PAGES] = { };
+ 	unsigned int nr_pages = folio_nr_pages(src), i;
+ 	unsigned long token;
++	bool restored = true;
+ 
+ 	if (src == dst || !folio_test_locked(src) || !folio_test_locked(dst))
+ 		return;
+-	if (!folio_memcomp_reserved(dst))
++	if (!folio_memcomp_reserved(dst)) {
++		if (dst->swap.val == src->swap.val)
++			dst->swap.val = 0;
+ 		return;
++	}
+ 	token = swp_offset(dst->swap);
+ 	if (!token || !nr_pages || nr_pages > MEMCOMP_MAX_COMPRESS_PAGES ||
+ 	    token > U32_MAX - (nr_pages - 1))
+-		goto clear;
+-	for (i = 0; i < nr_pages; i++)
+-		mc16_get(token + i, &refs[i]);
+-	for (i = nr_pages; i; ) {
+-		i--;
+-		if (refs[i].slot)
+-			mc16_migrate_move_owner(&refs[i], dst, src, nr_pages, i);
++		return;
++	for (i = 0; i < nr_pages; i++) {
++		if (!mc16_get(token + i, &refs[i]))
++			restored = false;
++	}
++	if (restored) {
++		for (i = nr_pages; i; ) {
++			i--;
++			if (!mc16_migrate_move_owner(&refs[i], dst, src, nr_pages, i)) {
++				restored = false;
++				break;
++			}
++		}
+ 	}
+ 	for (i = 0; i < nr_pages; i++) {
+ 		if (refs[i].slot)
+ 			mc16_ref_put(&refs[i]);
+ 	}
+-clear:
++	if (WARN_ON_ONCE(!restored))
++		return;
+ 	dst->swap.val = 0;
+ }
++
++/* Commit the source marker only after folio_migrate_mapping() succeeds. */
++static inline bool
++mc16_migrate_folio_commit(struct folio *dst, struct folio *src)
++{
++	if (src == dst || !folio_test_locked(src) || !folio_test_locked(dst) ||
++	    !src->swap.val || src->swap.val != dst->swap.val)
++		return false;
++	src->swap.val = 0;
++	return true;
++}
+ #endif /* _MM_MEMCOMP_MIGRATE_H */
+diff --git a/mm/migrate.c b/mm/migrate.c
+index 06d6ce7bb8cd3e7dd4bff36598850a049b535a8e..b6b2ea362804c9c1a321fcba1411d860b416ffe5 100644
+--- a/mm/migrate.c
++++ b/mm/migrate.c
+@@ -738,6 +738,11 @@ int migrate_folio_extra(struct address_space *mapping, struct folio *dst,
+ 		return rc;
+ 	}
+ 
++#ifdef CONFIG_MEMCOMP
++	if (memcomp_migrated > 0)
++		WARN_ON_ONCE(!memcomp_migrate_folio_commit(dst, src));
++#endif
++
+ 	if (mode != MIGRATE_SYNC_NO_COPY)
+ 		folio_migrate_copy(dst, src);
+ 	else

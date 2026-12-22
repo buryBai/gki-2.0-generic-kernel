@@ -1,0 +1,18 @@
+diff --git a/bore/onyx-hmbird-heartbeat-bore411.patch b/bore/onyx-hmbird-heartbeat-bore411.patch
+--- a/bore/onyx-hmbird-heartbeat-bore411.patch
++++ b/bore/onyx-hmbird-heartbeat-bore411.patch
+@@ -995,10 +995,12 @@
+-@@ -8018,6 +8166,9 @@
++@@ -8018,8 +8166,11 @@
+  	if (unlikely(oldpolicy != -1 && oldpolicy != p->policy)) {
+  		policy = oldpolicy = -1;
+  		task_rq_unlock(rq, p, &rf);
+ +#ifdef CONFIG_HMBIRD_SCHED
+ +		spin_unlock_irqrestore(&hmbird_tasks_lock, hmbird_flags);
+ +#endif
+- 		if (cpuset_locked)
++ 		if (cpuset_locked) {
+  			cpuset_unlock();
++ 			cpuset_locked = false;
++ 		}
+  		goto recheck;

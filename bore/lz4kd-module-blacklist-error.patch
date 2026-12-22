@@ -1,0 +1,11 @@
+diff --git a/kernel/module/main.c b/kernel/module/main.c
+--- a/kernel/module/main.c
++++ b/kernel/module/main.c
+@@ -3140,6 +3140,7 @@
+     if (blacklisted(info->name)) {
+ 		pr_err("Module %s is blacklisted\n", info->name);
++		err = -EPERM;
+ 		goto free_copy;
+ 	}
+ 
+ 	/* Figure out module layout, and allocate all the memory. */

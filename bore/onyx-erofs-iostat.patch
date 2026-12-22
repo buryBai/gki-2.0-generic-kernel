@@ -1,0 +1,160 @@
+Subject: [PATCH] erofs: expose per-superblock compressed read I/O statistics
+
+Count BIOs alongside the existing compressed-read vendor hooks from public
+ACK 75935bb82f02aecb14e6ff43ac03116b7a6a4242. Apply after the Zstandard
+backport in the Onyx patch stack.
+
+CONFIG_ONYX_EROFS_IOSTAT collects cumulative counters when enabled at build time.
+/sys/fs/erofs/<id>/iostat is read-only and reports submitted_bios,
+submitted_bytes, completed_bios and failed_bios. Submitted bytes count
+BIO payload before submit_bio() advances the iterator. Completions include
+failures and failed_bios counts nonzero BIO status. These counters cover
+compressed block-device reads including readahead. Counters are sampled
+independently. Bind mounts share the backing EROFS superblock's counters.
+
+diff --git a/fs/erofs/Kconfig b/fs/erofs/Kconfig
+index e0ee8d9610d25b167ad753c6243080e635a0a6b3..d63bd82ad462799037705f71977402bf52ea9792 100644
+--- a/fs/erofs/Kconfig
++++ b/fs/erofs/Kconfig
+@@ -84,6 +84,15 @@ config EROFS_FS_ZIP
+ 
+ 	  If you don't want to enable compression feature, say N.
+ 
++config ONYX_EROFS_IOSTAT
++	bool "EROFS compressed read I/O statistics"
++	depends on EROFS_FS_ZIP && SYSFS
++	default n
++	help
++	  Count compressed-read BIO submissions, submitted bytes, completions,
++	  and failed completions for each EROFS superblock. Read the counters
++	  from /sys/fs/erofs/<id>/iostat. Collection is active when compiled in.
++
+ config EROFS_FS_ZIP_LZMA
+ 	bool "EROFS LZMA compressed data support"
+ 	depends on EROFS_FS_ZIP
+diff --git a/fs/erofs/internal.h b/fs/erofs/internal.h
+index 9cfb8a0b3b9d7a3a2490949e4b404c0fa15461f5..65d21dd0e284781ca979068406ae19ea0db07ad0 100644
+--- a/fs/erofs/internal.h
++++ b/fs/erofs/internal.h
+@@ -7,6 +7,7 @@
+ #ifndef __EROFS_INTERNAL_H
+ #define __EROFS_INTERNAL_H
+ 
++#include <linux/atomic.h>
+ #include <linux/fs.h>
+ #include <linux/dcache.h>
+ #include <linux/mm.h>
+@@ -172,6 +173,14 @@ struct erofs_sb_info {
+ 	struct erofs_domain *domain;
+ 	char *fsid;
+ 	char *domain_id;
++
++#ifdef CONFIG_ONYX_EROFS_IOSTAT
++	/* Zero-initialized with the rest of the superblock's private state. */
++	atomic64_t iostat_submitted_bios;
++	atomic64_t iostat_submitted_bytes;
++	atomic64_t iostat_completed_bios;
++	atomic64_t iostat_failed_bios;
++#endif
+ };
+ 
+ #define EROFS_SB(sb) ((struct erofs_sb_info *)(sb)->s_fs_info)
+diff --git a/fs/erofs/sysfs.c b/fs/erofs/sysfs.c
+index 92f0bc13623ccd8fb22e2070ca5b68d7d9d9432b..6d4213df4d3d50ef65d10e3bba368d837fe39ad9 100644
+--- a/fs/erofs/sysfs.c
++++ b/fs/erofs/sysfs.c
+@@ -12,6 +12,9 @@ enum {
+ 	attr_feature,
+ 	attr_pointer_ui,
+ 	attr_pointer_bool,
++#ifdef CONFIG_ONYX_EROFS_IOSTAT
++	attr_iostat,
++#endif
+ };
+ 
+ enum {
+@@ -58,10 +61,16 @@ static struct erofs_attr erofs_attr_##_name = {			\
+ #ifdef CONFIG_EROFS_FS_ZIP
+ EROFS_ATTR_RW_UI(sync_decompress, erofs_mount_opts);
+ #endif
++#ifdef CONFIG_ONYX_EROFS_IOSTAT
++EROFS_ATTR_FUNC(iostat, 0444);
++#endif
+ 
+ static struct attribute *erofs_attrs[] = {
+ #ifdef CONFIG_EROFS_FS_ZIP
+ 	ATTR_LIST(sync_decompress),
++#endif
++#ifdef CONFIG_ONYX_EROFS_IOSTAT
++	ATTR_LIST(iostat),
+ #endif
+ 	NULL,
+ };
+@@ -125,6 +134,16 @@ static ssize_t erofs_attr_show(struct kobject *kobj,
+ 		if (!ptr)
+ 			return 0;
+ 		return sysfs_emit(buf, "%d\n", *(bool *)ptr);
++#ifdef CONFIG_ONYX_EROFS_IOSTAT
++	case attr_iostat:
++		return sysfs_emit(buf,
++				  "submitted_bios %llu\nsubmitted_bytes %llu\n"
++				  "completed_bios %llu\nfailed_bios %llu\n",
++				  (u64)atomic64_read(&sbi->iostat_submitted_bios),
++				  (u64)atomic64_read(&sbi->iostat_submitted_bytes),
++				  (u64)atomic64_read(&sbi->iostat_completed_bios),
++				  (u64)atomic64_read(&sbi->iostat_failed_bios));
++#endif
+ 	}
+ 	return 0;
+ }
+diff --git a/fs/erofs/zdata.c b/fs/erofs/zdata.c
+index b45d9f59454129014da56ef32db7aece91ca9053..c884512f1bb72d510ede71fe8203dc7f7a50c02a 100644
+--- a/fs/erofs/zdata.c
++++ b/fs/erofs/zdata.c
+@@ -1635,6 +1635,18 @@ static void move_to_bypass_jobqueue(struct z_erofs_pcluster *pcl,
+ 	qtail[JQ_BYPASS] = &pcl->next;
+ }
+ 
++static inline void z_erofs_iostat_count_submit(struct super_block *sb,
++					      const struct bio *bio)
++{
++#ifdef CONFIG_ONYX_EROFS_IOSTAT
++	struct erofs_sb_info *sbi = EROFS_SB(sb);
++
++	atomic64_inc(&sbi->iostat_submitted_bios);
++	/* End I/O can see an advanced iterator. */
++	atomic64_add(bio->bi_iter.bi_size, &sbi->iostat_submitted_bytes);
++#endif
++}
++
+ static void z_erofs_submissionqueue_endio(struct bio *bio)
+ {
+ 	struct z_erofs_decompressqueue *q = bio->bi_private;
+@@ -1643,6 +1655,11 @@ static void z_erofs_submissionqueue_endio(struct bio *bio)
+ 	struct bvec_iter_all iter_all;
+ 
+ 	trace_android_vh_erofs_iostat_update(q->sb, bio);
++#ifdef CONFIG_ONYX_EROFS_IOSTAT
++	atomic64_inc(&EROFS_SB(q->sb)->iostat_completed_bios);
++	if (err)
++		atomic64_inc(&EROFS_SB(q->sb)->iostat_failed_bios);
++#endif
+ 
+ 	bio_for_each_segment_all(bvec, bio, iter_all) {
+ 		struct page *page = bvec->bv_page;
+@@ -1722,6 +1739,7 @@ static void z_erofs_submit_queue(struct z_erofs_decompress_frontend *f,
+ 				    last_bdev != mdev.m_bdev)) {
+ submit_bio_retry:
+ 				trace_android_vh_erofs_iostat_submit(sb, bio);
++				z_erofs_iostat_count_submit(sb, bio);
+ 				submit_bio(bio);
+ 				if (memstall) {
+ 					psi_memstall_leave(&pflags);
+@@ -1767,6 +1785,7 @@ submit_bio_retry:
+ 
+ 	if (bio) {
+ 		trace_android_vh_erofs_iostat_submit(sb, bio);
++		z_erofs_iostat_count_submit(sb, bio);
+ 		submit_bio(bio);
+ 	}
+ 	if (memstall)

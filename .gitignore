@@ -1,0 +1,17 @@
+out/
+dist/
+evidence/
+__pycache__/
+*.img
+*.log
+*.o
+*.ko
+*.pem
+*.zip
+*.apk
+*.aab
+*.apks
+AK3_*
+Image*
+boot.img
+vmlinux
